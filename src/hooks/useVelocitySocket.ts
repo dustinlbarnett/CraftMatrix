@@ -16,6 +16,7 @@ import type {
   LogStorageStats,
   MemoryHistoryQueryResponse,
   NodeBridgeStatus,
+  PendingPluginRemoval,
   PlayersDelta,
   PluginsDelta,
   ProxyConfig,
@@ -640,6 +641,20 @@ export function useVelocitySocket({ enabled, token, onUnauthorized }: UseVelocit
     [requestJson]
   );
 
+  const removeRemotePlugin = useCallback(
+    (fileName: string) =>
+      requestJson<{
+        ok: boolean;
+        syncedToProxy: boolean;
+        message?: string;
+        pendingPluginRemovals?: PendingPluginRemoval[];
+      }>('/api/plugins/remote/remove', {
+        method: 'POST',
+        body: JSON.stringify({ fileName }),
+      }),
+    [requestJson]
+  );
+
   const installNodePlugin = useCallback(
     (nodeId: string, slug: string, version?: string) =>
       requestJson<{
@@ -708,6 +723,21 @@ export function useVelocitySocket({ enabled, token, onUnauthorized }: UseVelocit
         syncWarning?: string | null;
       }>(`/api/nodes/${encodeURIComponent(nodeId)}/plugins/${encodeURIComponent(slug)}`, {
         method: 'DELETE',
+      }),
+    [requestJson]
+  );
+
+  const removeRemoteNodePlugin = useCallback(
+    (nodeId: string, fileName: string) =>
+      requestJson<{
+        ok: boolean;
+        nodeId: string;
+        syncedToServer: boolean;
+        message?: string;
+        pendingNodePluginRemovals?: PendingPluginRemoval[];
+      }>(`/api/nodes/${encodeURIComponent(nodeId)}/plugins/remote/remove`, {
+        method: 'POST',
+        body: JSON.stringify({ fileName }),
       }),
     [requestJson]
   );
@@ -1156,11 +1186,13 @@ export function useVelocitySocket({ enabled, token, onUnauthorized }: UseVelocit
     updatePlugin,
     checkPluginUpdates,
     uninstallPlugin,
+    removeRemotePlugin,
     installNodePlugin,
     toggleNodePlugin,
     updateNodePlugin,
     checkNodePluginUpdates,
     uninstallNodePlugin,
+    removeRemoteNodePlugin,
     shutdownBackendNode,
     sendConsoleCommand,
     clearConsoleLogs,

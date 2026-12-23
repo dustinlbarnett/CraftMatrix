@@ -540,19 +540,6 @@ export function VelocityServerDetailPanel({
       <div className="border-b border-slate-200 dark:border-slate-800 flex items-center gap-1">
         <button
           type="button"
-          onClick={() => onChangeTab('bridge')}
-          className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-            activeTab === 'bridge'
-              ? 'border-emerald-600 text-emerald-700 dark:text-emerald-300 bg-white dark:bg-[#111724]'
-              : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-          }`}
-        >
-          <Sliders className="w-3.5 h-3.5" />
-          Proxy &amp; craftmatrix-proxy
-        </button>
-
-        <button
-          type="button"
           onClick={() => onChangeTab('console')}
           className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
             activeTab === 'console'
@@ -562,6 +549,19 @@ export function VelocityServerDetailPanel({
         >
           <Terminal className="w-3.5 h-3.5" />
           Console
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onChangeTab('bridge')}
+          className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            activeTab === 'bridge'
+              ? 'border-emerald-600 text-emerald-700 dark:text-emerald-300 bg-white dark:bg-[#111724]'
+              : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+          }`}
+        >
+          <Sliders className="w-3.5 h-3.5" />
+          Proxy &amp; craftmatrix-proxy
         </button>
 
         <button

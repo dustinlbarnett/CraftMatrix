@@ -4371,6 +4371,123 @@ async function bootstrap() {
     }
   });
 
+  app.post('/api/nodes/:id/plugins/remote/remove', requireAuth, async (req, res) => {
+    const backend = engine.getBackendById(req.params.id);
+    if (!backend) {
+      res.status(404).json({ error: 'Backend server not found' });
+      return;
+    }
+    if (!nodeBridgeManager.isConnected(backend.id)) {
+      res.status(409).json({
+        error: `craftmatrix-server is not connected for ${backend.name}.`,
+      });
+      return;
+    }
+    const rawFileName =
+      typeof req.body?.fileName === 'string' ? req.body.fileName.trim() : '';
+    if (!rawFileName) {
+      res.status(400).json({ error: 'Plugin JAR filename is required.' });
+      return;
+    }
+    if (
+      rawFileName.includes('/') ||
+      rawFileName.includes('\\') ||
+      rawFileName.includes('..') ||
+      path.basename(rawFileName) !== rawFileName ||
+      !/\.jar(?:\.disabled)?$/i.test(rawFileName)
+    ) {
+      res.status(400).json({ error: 'Invalid plugin JAR filename.' });
+      return;
+    }
+
+    const remoteList = backend.nodeBridge?.remotePlugins ?? [];
+    const matched = remoteList.find(
+      (rp) => rp.fileName && rp.fileName.toLowerCase() === rawFileName.toLowerCase()
+    );
+    if (!matched || !matched.fileName) {
+      res.status(404).json({
+        error: `Plugin "${rawFileName}" is not currently reported by ${backend.name}.`,
+      });
+      return;
+    }
+
+    const matchedIdLower = matched.id.toLowerCase();
+    const matchedFileLower = matched.fileName.toLowerCase();
+    if (
+      matchedIdLower === 'craftmatrix-server' ||
+      matchedFileLower.includes('craftmatrix-server')
+    ) {
+      res.status(400).json({
+        error: 'The craftmatrix-server companion plugin cannot be removed from the dashboard.',
+      });
+      return;
+    }
+
+    if (!/^[a-zA-Z0-9._+-]+\.jar(?:\.disabled)?$/i.test(matched.fileName)) {
+      res.status(400).json({
+        error: `Cannot automatically remove "${matched.fileName}" because its filename contains unsupported characters. Remove it from plugins/ using the File Manager instead.`,
+      });
+      return;
+    }
+
+    try {
+      const rpcRes = await nodeBridgeManager.callRpc(backend.id, 'plugin.uninstall', {
+        fileName: matched.fileName,
+      });
+      if (!rpcRes.ok) {
+        res.status(502).json({
+          error: translateNodeConfigRpcError(
+            rpcRes.message || 'Failed to remove plugin from server',
+            backend.name
+          ),
+        });
+        return;
+      }
+
+      const removals = engine.addPendingNodePluginRemoval(backend.id, {
+        slug: `remote:${matched.fileName.toLowerCase()}`,
+        name: matched.name || matched.id || matched.fileName,
+        fileName: matched.fileName,
+        version: matched.version && matched.version !== 'unknown' ? matched.version : 'unknown',
+        removedAt: Date.now(),
+      });
+      broadcast({
+        type: 'node:pendingPluginRemovals:updated',
+        payload: { nodeId: backend.id, removals },
+      });
+
+      const evt = engine.addEvent(
+        'plugin',
+        'warning',
+        `Removed ${matched.name || matched.fileName} (${matched.fileName}) from ${backend.name} · restart to unload`
+      );
+      broadcast({ type: 'event:new', payload: evt });
+      const latestLog = engine.getLatestLog();
+      if (latestLog) broadcast({ type: 'log:new', payload: latestLog });
+      emailAlertService.notifyPluginChange({
+        targetId: backend.id,
+        targetLabel: backend.name,
+        action: 'removed',
+        pluginName: matched.name || matched.fileName,
+        version: matched.version || 'unknown',
+      });
+
+      res.json({
+        ok: true,
+        nodeId: backend.id,
+        syncedToServer: true,
+        message: rpcRes.message,
+        pendingNodePluginRemovals: removals,
+      });
+    } catch (rpcErr) {
+      const rawMsg =
+        rpcErr instanceof Error ? rpcErr.message : 'craftmatrix-server sync failed';
+      res.status(502).json({
+        error: translateNodeConfigRpcError(rawMsg, backend.name),
+      });
+    }
+  });
+
   app.post('/api/nodes/:id/shutdown', requireAuth, async (req, res) => {
     const backend = engine.getBackendById(req.params.id);
     if (!backend) {
@@ -4690,6 +4807,113 @@ async function bootstrap() {
     } catch (err) {
       res.status(404).json({
         error: err instanceof Error ? err.message : 'Plugin not found',
+      });
+    }
+  });
+
+  app.post('/api/plugins/remote/remove', requireAuth, async (req, res) => {
+    if (!bridgeManager.isConnected()) {
+      res.status(409).json({
+        error: 'craftmatrix-proxy is not connected to the Velocity proxy.',
+      });
+      return;
+    }
+    const rawFileName =
+      typeof req.body?.fileName === 'string' ? req.body.fileName.trim() : '';
+    if (!rawFileName) {
+      res.status(400).json({ error: 'Plugin JAR filename is required.' });
+      return;
+    }
+    if (
+      rawFileName.includes('/') ||
+      rawFileName.includes('\\') ||
+      rawFileName.includes('..') ||
+      path.basename(rawFileName) !== rawFileName ||
+      !/\.jar(?:\.disabled)?$/i.test(rawFileName)
+    ) {
+      res.status(400).json({ error: 'Invalid plugin JAR filename.' });
+      return;
+    }
+
+    const remoteList = engine.getState().bridge.remotePlugins;
+    const matched = remoteList.find(
+      (rp) => rp.fileName && rp.fileName.toLowerCase() === rawFileName.toLowerCase()
+    );
+    if (!matched || !matched.fileName) {
+      res.status(404).json({
+        error: `Plugin "${rawFileName}" is not currently reported by Velocity.`,
+      });
+      return;
+    }
+
+    const matchedIdLower = matched.id.toLowerCase();
+    const matchedFileLower = matched.fileName.toLowerCase();
+    if (
+      matchedIdLower === 'craftmatrix-proxy' ||
+      matchedFileLower.includes('craftmatrix-proxy')
+    ) {
+      res.status(400).json({
+        error: 'The craftmatrix-proxy companion plugin cannot be removed from the dashboard.',
+      });
+      return;
+    }
+
+    if (!/^[a-zA-Z0-9._+-]+\.jar(?:\.disabled)?$/i.test(matched.fileName)) {
+      res.status(400).json({
+        error: `Cannot automatically remove "${matched.fileName}" because its filename contains unsupported characters. Remove it from plugins/ using the File Manager instead.`,
+      });
+      return;
+    }
+
+    try {
+      const rpcRes = await bridgeManager.callRpc('plugin.uninstall', {
+        fileName: matched.fileName,
+      });
+      if (!rpcRes.ok) {
+        res.status(502).json({
+          error: translateBridgeTomlRpcError(
+            rpcRes.message || 'Failed to remove plugin from Velocity proxy'
+          ),
+        });
+        return;
+      }
+
+      const removals = engine.addPendingPluginRemoval({
+        slug: `remote:${matched.fileName.toLowerCase()}`,
+        name: matched.name || matched.id || matched.fileName,
+        fileName: matched.fileName,
+        version: matched.version && matched.version !== 'unknown' ? matched.version : 'unknown',
+        removedAt: Date.now(),
+      });
+      broadcast({ type: 'pendingPluginRemovals:updated', payload: removals });
+
+      const evt = engine.addEvent(
+        'plugin',
+        'warning',
+        `Removed ${matched.name || matched.fileName} (${matched.fileName}) from Velocity proxy · restart to unload`
+      );
+      broadcast({ type: 'event:new', payload: evt });
+      const latestLog = engine.getLatestLog();
+      if (latestLog) broadcast({ type: 'log:new', payload: latestLog });
+      emailAlertService.notifyPluginChange({
+        targetId: '__proxy__',
+        targetLabel: engine.getProxyName() || 'Velocity Proxy',
+        action: 'removed',
+        pluginName: matched.name || matched.fileName,
+        version: matched.version || 'unknown',
+      });
+
+      res.json({
+        ok: true,
+        syncedToProxy: true,
+        message: rpcRes.message,
+        pendingPluginRemovals: removals,
+      });
+    } catch (rpcErr) {
+      res.status(502).json({
+        error: translateBridgeTomlRpcError(
+          rpcErr instanceof Error ? rpcErr.message : 'craftmatrix-proxy sync failed'
+        ),
       });
     }
   });

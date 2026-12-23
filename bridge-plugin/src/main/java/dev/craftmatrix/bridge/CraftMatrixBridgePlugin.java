@@ -861,6 +861,10 @@ public class CraftMatrixBridgePlugin {
         if (base.isEmpty() || ".".equals(base) || "..".equals(base)) {
             throw new IllegalArgumentException("Invalid plugin filename");
         }
+        String lowerBase = base.toLowerCase(Locale.ROOT);
+        if (lowerBase.contains("craftmatrix-proxy")) {
+            throw new IllegalArgumentException("Cannot overwrite or remove craftmatrix-proxy plugin JAR");
+        }
         if (base.endsWith(".jar.disabled") && allowDisabled) {
             return base;
         }

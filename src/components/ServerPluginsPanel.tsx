@@ -34,6 +34,10 @@ interface ServerPluginsPanelProps {
     nodeId: string,
     slug: string
   ) => Promise<PluginMutationResponse | unknown>;
+  onRemoveRemoteNodePlugin: (
+    nodeId: string,
+    fileName: string
+  ) => Promise<PluginMutationResponse | unknown>;
   onShutdownNode: (nodeId: string, reason?: string) => Promise<unknown>;
   onSwitchToVelocityPlugins: () => void;
   onNavigateToServers: () => void;
@@ -53,6 +57,7 @@ export function ServerPluginsPanel({
   onUpdateNodePlugin,
   onCheckNodeUpdates,
   onUninstallNodePlugin,
+  onRemoveRemoteNodePlugin,
   onShutdownNode,
   onSwitchToVelocityPlugins,
   onNavigateToServers,
@@ -271,6 +276,9 @@ export function ServerPluginsPanel({
       onUpdatePlugin={(slug) => onUpdateNodePlugin(selectedNode.id, slug)}
       onCheckUpdates={() => onCheckNodeUpdates(selectedNode.id)}
       onUninstallPlugin={(slug) => onUninstallNodePlugin(selectedNode.id, slug)}
+      onRemoveRemotePlugin={(fileName) =>
+        onRemoveRemoteNodePlugin(selectedNode.id, fileName)
+      }
       onShutdownProxy={(reason) => onShutdownNode(selectedNode.id, reason)}
     />
   );

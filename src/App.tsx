@@ -153,11 +153,13 @@ export default function App() {
     updatePlugin,
     checkPluginUpdates,
     uninstallPlugin,
+    removeRemotePlugin,
     installNodePlugin,
     toggleNodePlugin,
     updateNodePlugin,
     checkNodePluginUpdates,
     uninstallNodePlugin,
+    removeRemoteNodePlugin,
     shutdownBackendNode,
     sendConsoleCommand,
     clearConsoleLogs,
@@ -723,6 +725,7 @@ export default function App() {
                     onUpdatePlugin={updatePlugin}
                     onCheckUpdates={checkPluginUpdates}
                     onUninstallPlugin={uninstallPlugin}
+                    onRemoveRemotePlugin={removeRemotePlugin}
                     onShutdownProxy={shutdownProxy}
                   />
                 ) : (
@@ -738,6 +741,7 @@ export default function App() {
                     onUpdateNodePlugin={updateNodePlugin}
                     onCheckNodeUpdates={checkNodePluginUpdates}
                     onUninstallNodePlugin={uninstallNodePlugin}
+                    onRemoveRemoteNodePlugin={removeRemoteNodePlugin}
                     onShutdownNode={shutdownBackendNode}
                     onSwitchToVelocityPlugins={() => selectPluginsSubTab('velocity')}
                     onNavigateToServers={() => selectTab('nodes')}
