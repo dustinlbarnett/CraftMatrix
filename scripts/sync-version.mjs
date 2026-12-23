@@ -79,7 +79,7 @@ function main() {
   );
 
   apply('vite.config.ts', (src) =>
-    src.replace(/(return ')[^']+(';\s*\}\s*export default defineConfig)/, `$1${version}$2`)
+    src.replace(/(function readPackageVersion\(\)[\s\S]*?return ')[^']+(';\s*\})/, `$1${version}$2`)
   );
 
   apply('server/bridgeVersion.ts', (src) =>

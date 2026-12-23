@@ -6,7 +6,7 @@
 
     <groupId>dev.craftmatrix</groupId>
     <artifactId>craftmatrix-server</artifactId>
-    <version>1.0</version>
+    <version>1.1</version>
     <packaging>jar</packaging>
     <name>craftmatrix-server</name>
     <description>Authenticated live console, command, and config management plugin for Paper, Spigot, Purpur, and Folia servers</description>

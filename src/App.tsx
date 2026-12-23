@@ -198,6 +198,10 @@ export default function App() {
     sendTestEmailAlert,
     fetchEmailAlertHistory,
     clearEmailAlertHistory,
+    fetchProxySoftwareUpdates,
+    upgradeProxySoftware,
+    fetchNodeSoftwareUpdates,
+    upgradeNodeSoftware,
   } = useVelocitySocket({
     enabled: isConfigured && isAuthenticated,
     token: isConfigured ? authToken : null,
@@ -699,6 +703,11 @@ export default function App() {
                   onRunNodeCommand={sendNodeConsoleCommand}
                   onClearNodeLogs={clearNodeConsoleLogs}
                   onLoadOlderLogs={fetchLogHistory}
+                  onShutdownNode={shutdownBackendNode}
+                  onCheckProxySoftwareUpdates={fetchProxySoftwareUpdates}
+                  onUpgradeProxySoftware={upgradeProxySoftware}
+                  onCheckNodeSoftwareUpdates={fetchNodeSoftwareUpdates}
+                  onUpgradeNodeSoftware={upgradeNodeSoftware}
                 />
               ) : activeTab === 'players' ? (
                 <PlayersPanel

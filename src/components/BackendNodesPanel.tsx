@@ -20,6 +20,7 @@ import type {
   LatencyPoint,
   LogHistoryQueryResponse,
   MemoryHistoryQueryResponse,
+  OfficialSoftwareProject,
   ProxyConfig,
   ProxyMetrics,
   ProxyStatus,
@@ -27,6 +28,8 @@ import type {
   ServerConfigSaveResult,
   ServerConfigState,
   SetupTestResult,
+  SoftwareUpgradeResult,
+  SoftwareUpgradeStatus,
   VelocityTomlSaveResult,
   VelocityTomlState,
 } from '../types/velocity';
@@ -126,6 +129,26 @@ interface BackendNodesPanelProps {
   onRunNodeCommand: (nodeId: string, command: string) => Promise<unknown>;
   onClearNodeLogs: (nodeId: string) => Promise<unknown>;
   onLoadOlderLogs?: (targetId: string, beforeTs?: number) => Promise<LogHistoryQueryResponse>;
+  onShutdownNode: (nodeId: string, reason?: string) => Promise<unknown>;
+  onCheckProxySoftwareUpdates: () => Promise<SoftwareUpgradeStatus>;
+  onUpgradeProxySoftware: (payload: {
+    version: string;
+    build?: number;
+    targetJar: string;
+  }) => Promise<SoftwareUpgradeResult>;
+  onCheckNodeSoftwareUpdates: (
+    nodeId: string,
+    project?: Exclude<OfficialSoftwareProject, 'velocity'>
+  ) => Promise<SoftwareUpgradeStatus>;
+  onUpgradeNodeSoftware: (
+    nodeId: string,
+    payload: {
+      project?: Exclude<OfficialSoftwareProject, 'velocity'>;
+      version: string;
+      build?: number;
+      targetJar: string;
+    }
+  ) => Promise<SoftwareUpgradeResult>;
 }
 
 export function BackendNodesPanel({
@@ -183,6 +206,11 @@ export function BackendNodesPanel({
   onRunNodeCommand,
   onClearNodeLogs,
   onLoadOlderLogs,
+  onShutdownNode,
+  onCheckProxySoftwareUpdates,
+  onUpgradeProxySoftware,
+  onCheckNodeSoftwareUpdates,
+  onUpgradeNodeSoftware,
 }: BackendNodesPanelProps) {
   const [showAddForm, setShowAddForm] = useState(false);
   const [name, setName] = useState('');
@@ -264,6 +292,8 @@ export function BackendNodesPanel({
         onRunNodeCommand={onRunNodeCommand}
         onClearNodeLogs={onClearNodeLogs}
         onLoadOlderLogs={onLoadOlderLogs}
+        onCheckSoftwareUpdates={onCheckProxySoftwareUpdates}
+        onUpgradeSoftware={onUpgradeProxySoftware}
       />
     );
   }
@@ -303,6 +333,9 @@ export function BackendNodesPanel({
         onRunNodeCommand={onRunNodeCommand}
         onClearNodeLogs={onClearNodeLogs}
         onLoadOlderLogs={onLoadOlderLogs}
+        onShutdownNode={onShutdownNode}
+        onCheckSoftwareUpdates={onCheckNodeSoftwareUpdates}
+        onUpgradeSoftware={onUpgradeNodeSoftware}
       />
     );
   }

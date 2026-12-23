@@ -1,5 +1,5 @@
 name: craftmatrix-server
-version: 1.0
+version: 1.1
 main: dev.craftmatrix.nodebridge.CraftMatrixNodeBridgePlugin
 api-version: '1.20'
 folia-supported: true

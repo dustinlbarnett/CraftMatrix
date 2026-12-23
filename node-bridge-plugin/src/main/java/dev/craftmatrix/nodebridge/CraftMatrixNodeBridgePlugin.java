@@ -24,6 +24,8 @@ import org.bukkit.plugin.PluginDescriptionFile;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.lang.reflect.Method;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -54,6 +56,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Pattern;
 
 public final class CraftMatrixNodeBridgePlugin extends JavaPlugin implements Listener {
 
@@ -65,6 +68,8 @@ public final class CraftMatrixNodeBridgePlugin extends JavaPlugin implements Lis
     private static final int MAX_FILE_TRANSFER_BYTES = 8 * 1024 * 1024;
     private static final int MAX_FILE_LIST_ENTRIES = 500;
     private static final int MAX_DELETE_ENTRIES = 1000;
+    private static final long MAX_UPGRADE_JAR_BYTES = 250L * 1024L * 1024L;
+    private static final Pattern SAFE_JAR_BASENAME = Pattern.compile("^[a-zA-Z0-9._+-]+\\.jar$");
     private static final String PROTECTED_DATA_DIR = "plugins/craftmatrix-server";
     private static final String PROTECTED_CONFIG_PATH = "plugins/craftmatrix-server/config.yml";
 
@@ -168,6 +173,44 @@ public final class CraftMatrixNodeBridgePlugin extends JavaPlugin implements Lis
     private int reconnectDelaySec = 3;
     private ConsoleLogAppender logAppender;
 
+    private static final class UpgradeSession {
+        final String sessionId;
+        final String targetJar;
+        final Path targetPath;
+        final Path tempPath;
+        final OutputStream outputStream;
+        final MessageDigest digest;
+        final String algorithm;
+        final String expectedChecksum;
+        final long expectedSize;
+        long bytesWritten;
+
+        UpgradeSession(
+            String sessionId,
+            String targetJar,
+            Path targetPath,
+            Path tempPath,
+            OutputStream outputStream,
+            MessageDigest digest,
+            String algorithm,
+            String expectedChecksum,
+            long expectedSize
+        ) {
+            this.sessionId = sessionId;
+            this.targetJar = targetJar;
+            this.targetPath = targetPath;
+            this.tempPath = tempPath;
+            this.outputStream = outputStream;
+            this.digest = digest;
+            this.algorithm = algorithm;
+            this.expectedChecksum = expectedChecksum;
+            this.expectedSize = expectedSize;
+        }
+    }
+
+    private final Object upgradeLock = new Object();
+    private UpgradeSession activeUpgradeSession;
+
     @Override
     public void onEnable() {
         saveDefaultConfig();
@@ -211,6 +254,7 @@ public final class CraftMatrixNodeBridgePlugin extends JavaPlugin implements Lis
     public void onDisable() {
         shuttingDown.set(true);
         authenticated.set(false);
+        abortUpgradeSessionLocked(null);
         detachLogAppender();
 
         WebSocket current = this.socket;
@@ -637,11 +681,327 @@ public final class CraftMatrixNodeBridgePlugin extends JavaPlugin implements Lis
                 case "file.rename" -> handleFileRename(id, params);
                 case "file.delete" -> handleFileDelete(id, params);
 
+                case "server.upgrade.info" -> handleUpgradeInfo(id);
+                case "server.upgrade.begin" -> handleUpgradeBegin(id, params);
+                case "server.upgrade.chunk" -> handleUpgradeChunk(id, params);
+                case "server.upgrade.commit" -> handleUpgradeCommit(id, params);
+                case "server.upgrade.abort" -> handleUpgradeAbort(id, params);
+
                 default -> sendRpcResult(id, false, "Unsupported node bridge action: " + action);
             }
         } catch (Exception ex) {
             sendRpcResult(id, false, ex.getMessage() != null ? ex.getMessage() : "Node bridge action failed");
         }
+    }
+
+    private boolean isValidJarBasename(String name) {
+        if (name == null || name.isBlank() || name.length() > 160) return false;
+        if (name.contains("/") || name.contains("\\") || name.contains("..") || name.indexOf('\0') >= 0) {
+            return false;
+        }
+        return SAFE_JAR_BASENAME.matcher(name).matches();
+    }
+
+    private String detectRunningJarName() {
+        try {
+            var codeSource = Bukkit.getServer().getClass().getProtectionDomain() != null
+                ? Bukkit.getServer().getClass().getProtectionDomain().getCodeSource()
+                : null;
+            if (codeSource == null || codeSource.getLocation() == null) return null;
+            Path codePath = Path.of(codeSource.getLocation().toURI()).toAbsolutePath().normalize();
+            Path realRoot = serverRoot.toRealPath();
+            Path parent = codePath.getParent();
+            if (parent == null || !parent.equals(realRoot)) return null;
+            String fileName = codePath.getFileName().toString();
+            return isValidJarBasename(fileName) ? fileName : null;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private List<String> listRootJarNames() throws IOException {
+        Path realRoot = serverRoot.toRealPath();
+        List<String> jars = new ArrayList<>();
+        try (Stream<Path> stream = Files.list(realRoot)) {
+            stream.forEach(p -> {
+                if (Files.isSymbolicLink(p) || !Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)) {
+                    return;
+                }
+                String name = p.getFileName().toString();
+                String lower = name.toLowerCase(Locale.ROOT);
+                if (!lower.endsWith(".jar")
+                    || lower.contains(".craftmatrix.tmp-")
+                    || lower.endsWith(".upgrade.jar")) {
+                    return;
+                }
+                if (isValidJarBasename(name)) {
+                    jars.add(name);
+                }
+            });
+        }
+        jars.sort(String.CASE_INSENSITIVE_ORDER);
+        return jars;
+    }
+
+    private void abortUpgradeSessionLocked(String expectedSessionId) {
+        synchronized (upgradeLock) {
+            if (activeUpgradeSession == null) return;
+            if (expectedSessionId != null && !expectedSessionId.equals(activeUpgradeSession.sessionId)) {
+                return;
+            }
+            UpgradeSession session = activeUpgradeSession;
+            activeUpgradeSession = null;
+            try {
+                session.outputStream.close();
+            } catch (IOException ignored) {
+            }
+            try {
+                Files.deleteIfExists(session.tempPath);
+            } catch (IOException ignored) {
+            }
+        }
+    }
+
+    private String bytesToHex(byte[] bytes) {
+        StringBuilder sb = new StringBuilder(bytes.length * 2);
+        for (byte b : bytes) {
+            sb.append(Character.forDigit((b >> 4) & 0xF, 16));
+            sb.append(Character.forDigit(b & 0xF, 16));
+        }
+        return sb.toString();
+    }
+
+    private void handleUpgradeInfo(String id) throws IOException {
+        JsonObject data = new JsonObject();
+        String detected = detectRunningJarName();
+        if (detected != null) {
+            data.addProperty("detectedJarFileName", detected);
+        }
+        JsonArray rootJars = new JsonArray();
+        for (String jar : listRootJarNames()) {
+            rootJars.add(jar);
+        }
+        data.add("rootJars", rootJars);
+        sendRpcResult(id, true, "Inspected server JAR files", data);
+    }
+
+    private void handleUpgradeBegin(String id, JsonObject params) throws Exception {
+        String targetJar = params.has("targetJar") && params.get("targetJar").isJsonPrimitive()
+            ? params.get("targetJar").getAsString().trim()
+            : "";
+        if (!isValidJarBasename(targetJar)) {
+            sendRpcResult(id, false, "Invalid target JAR filename");
+            return;
+        }
+        long expectedSize = params.has("expectedSize") && params.get("expectedSize").isJsonPrimitive()
+            ? params.get("expectedSize").getAsLong()
+            : -1L;
+        if (expectedSize <= 4 || expectedSize > MAX_UPGRADE_JAR_BYTES) {
+            sendRpcResult(id, false, "JAR size is invalid or exceeds 250 MB limit");
+            return;
+        }
+        String algorithm = params.has("checksumAlgorithm") && params.get("checksumAlgorithm").isJsonPrimitive()
+            ? params.get("checksumAlgorithm").getAsString().trim().toLowerCase(Locale.ROOT)
+            : "sha256";
+        String javaAlg;
+        int expectedHexLen;
+        if ("sha256".equals(algorithm)) {
+            javaAlg = "SHA-256";
+            expectedHexLen = 64;
+        } else if ("md5".equals(algorithm)) {
+            javaAlg = "MD5";
+            expectedHexLen = 32;
+        } else {
+            sendRpcResult(id, false, "Unsupported checksum algorithm");
+            return;
+        }
+        String expectedChecksum = params.has("checksum") && params.get("checksum").isJsonPrimitive()
+            ? params.get("checksum").getAsString().trim().toLowerCase(Locale.ROOT)
+            : "";
+        if (expectedChecksum.length() != expectedHexLen || !expectedChecksum.matches("^[a-f0-9]+$")) {
+            sendRpcResult(id, false, "Invalid checksum format");
+            return;
+        }
+
+        Path realRoot = serverRoot.toRealPath();
+        Path targetPath = realRoot.resolve(targetJar).normalize();
+        if (!realRoot.equals(targetPath.getParent()) || Files.isSymbolicLink(targetPath)) {
+            sendRpcResult(id, false, "Target JAR path is outside server root or is a symlink");
+            return;
+        }
+
+        String sessionId = UUID.randomUUID().toString();
+        Path tempPath = realRoot.resolve(targetJar + ".craftmatrix.tmp-" + sessionId).normalize();
+        if (!realRoot.equals(tempPath.getParent())) {
+            sendRpcResult(id, false, "Temporary upgrade path escapes server root");
+            return;
+        }
+
+        synchronized (upgradeLock) {
+            abortUpgradeSessionLocked(null);
+            OutputStream out = Files.newOutputStream(
+                tempPath,
+                java.nio.file.StandardOpenOption.CREATE_NEW,
+                java.nio.file.StandardOpenOption.WRITE
+            );
+            activeUpgradeSession = new UpgradeSession(
+                sessionId,
+                targetJar,
+                targetPath,
+                tempPath,
+                out,
+                MessageDigest.getInstance(javaAlg),
+                algorithm,
+                expectedChecksum,
+                expectedSize
+            );
+        }
+
+        JsonObject data = new JsonObject();
+        data.addProperty("sessionId", sessionId);
+        data.addProperty("targetJar", targetJar);
+        sendRpcResult(id, true, "Started staged JAR upgrade for " + targetJar, data);
+    }
+
+    private void handleUpgradeChunk(String id, JsonObject params) throws IOException {
+        String sessionId = params.has("sessionId") && params.get("sessionId").isJsonPrimitive()
+            ? params.get("sessionId").getAsString().trim()
+            : "";
+        String b64 = params.has("data") && params.get("data").isJsonPrimitive()
+            ? params.get("data").getAsString()
+            : "";
+        if (sessionId.isEmpty() || b64.isEmpty()) {
+            sendRpcResult(id, false, "Missing upgrade sessionId or chunk data");
+            return;
+        }
+
+        byte[] chunk = Base64.getDecoder().decode(b64);
+        long written;
+        long expected;
+        synchronized (upgradeLock) {
+            if (activeUpgradeSession == null || !activeUpgradeSession.sessionId.equals(sessionId)) {
+                sendRpcResult(id, false, "Upgrade session is missing or expired");
+                return;
+            }
+            if (activeUpgradeSession.bytesWritten + chunk.length > activeUpgradeSession.expectedSize
+                || activeUpgradeSession.bytesWritten + chunk.length > MAX_UPGRADE_JAR_BYTES) {
+                abortUpgradeSessionLocked(sessionId);
+                sendRpcResult(id, false, "Upgrade payload exceeded declared JAR size");
+                return;
+            }
+            activeUpgradeSession.outputStream.write(chunk);
+            activeUpgradeSession.digest.update(chunk);
+            activeUpgradeSession.bytesWritten += chunk.length;
+            written = activeUpgradeSession.bytesWritten;
+            expected = activeUpgradeSession.expectedSize;
+        }
+
+        JsonObject data = new JsonObject();
+        data.addProperty("bytesWritten", written);
+        data.addProperty("expectedSize", expected);
+        sendRpcResult(id, true, "Chunk received", data);
+    }
+
+    private void handleUpgradeCommit(String id, JsonObject params) throws IOException {
+        String sessionId = params.has("sessionId") && params.get("sessionId").isJsonPrimitive()
+            ? params.get("sessionId").getAsString().trim()
+            : "";
+
+        UpgradeSession session;
+        synchronized (upgradeLock) {
+            if (activeUpgradeSession == null || !activeUpgradeSession.sessionId.equals(sessionId)) {
+                sendRpcResult(id, false, "Upgrade session is missing or expired");
+                return;
+            }
+            session = activeUpgradeSession;
+            activeUpgradeSession = null;
+        }
+
+        try {
+            session.outputStream.flush();
+            session.outputStream.close();
+
+            if (session.bytesWritten != session.expectedSize) {
+                Files.deleteIfExists(session.tempPath);
+                sendRpcResult(id, false, "Upgrade transfer size mismatch; aborted");
+                return;
+            }
+
+            byte[] magic = new byte[4];
+            try (InputStream in = Files.newInputStream(session.tempPath)) {
+                if (in.read(magic) != 4 || magic[0] != 0x50 || magic[1] != 0x4B || magic[2] != 0x03 || magic[3] != 0x04) {
+                    Files.deleteIfExists(session.tempPath);
+                    sendRpcResult(id, false, "Uploaded file is not a valid JAR archive; aborted");
+                    return;
+                }
+            }
+
+            String actualChecksum = bytesToHex(session.digest.digest());
+            if (!actualChecksum.equals(session.expectedChecksum)) {
+                Files.deleteIfExists(session.tempPath);
+                sendRpcResult(id, false, "Checksum mismatch on server host (" + session.algorithm.toUpperCase(Locale.ROOT) + "); aborted");
+                return;
+            }
+
+            if (Files.isSymbolicLink(session.targetPath)) {
+                Files.deleteIfExists(session.tempPath);
+                sendRpcResult(id, false, "Target JAR path is a symlink; aborted");
+                return;
+            }
+
+            Path realRoot = serverRoot.toRealPath();
+            String backupName = null;
+            if (Files.exists(session.targetPath)) {
+                Path backupPath = realRoot.resolve(session.targetJar + ".bak").normalize();
+                if (!realRoot.equals(backupPath.getParent()) || Files.isSymbolicLink(backupPath)) {
+                    Files.deleteIfExists(session.tempPath);
+                    sendRpcResult(id, false, "Backup path escapes server root or is a symlink");
+                    return;
+                }
+                Files.copy(session.targetPath, backupPath, StandardCopyOption.REPLACE_EXISTING);
+                backupName = backupPath.getFileName().toString();
+            }
+
+            String stagedJar = null;
+            try {
+                try {
+                    Files.move(session.tempPath, session.targetPath, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                } catch (IOException atomicEx) {
+                    Files.move(session.tempPath, session.targetPath, StandardCopyOption.REPLACE_EXISTING);
+                }
+            } catch (IOException lockEx) {
+                Path stagedPath = realRoot.resolve(session.targetJar + ".upgrade.jar").normalize();
+                Files.move(session.tempPath, stagedPath, StandardCopyOption.REPLACE_EXISTING);
+                stagedJar = stagedPath.getFileName().toString();
+            }
+
+            JsonObject data = new JsonObject();
+            data.addProperty("targetJar", session.targetJar);
+            data.addProperty("sizeBytes", session.bytesWritten);
+            data.addProperty("checksum", actualChecksum);
+            data.addProperty("checksumAlgorithm", session.algorithm);
+            if (backupName != null) data.addProperty("backupJar", backupName);
+            if (stagedJar != null) data.addProperty("stagedJar", stagedJar);
+
+            String msg = stagedJar != null
+                ? "Verified and staged as " + stagedJar + " because " + session.targetJar + " is locked. Stop the server and replace it to finish upgrading."
+                : "Verified and installed " + session.targetJar + (backupName != null ? " (backup: " + backupName + ")" : "") + ". Restart the server to apply.";
+            sendRpcResult(id, true, msg, data);
+        } catch (IOException ex) {
+            try {
+                Files.deleteIfExists(session.tempPath);
+            } catch (IOException ignored) {
+            }
+            throw ex;
+        }
+    }
+
+    private void handleUpgradeAbort(String id, JsonObject params) {
+        String sessionId = params.has("sessionId") && params.get("sessionId").isJsonPrimitive()
+            ? params.get("sessionId").getAsString().trim()
+            : null;
+        abortUpgradeSessionLocked(sessionId != null && !sessionId.isEmpty() ? sessionId : null);
+        sendRpcResult(id, true, "Cleared staged upgrade session");
     }
 
     private void handleFileList(String id, JsonObject params) throws IOException {

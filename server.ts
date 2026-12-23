@@ -37,6 +37,15 @@ import {
   uninstallPlugin,
 } from './server/hangarService.ts';
 import { checkVelocityVersion } from './server/velocityUpdateService.ts';
+import {
+  checkOfficialSoftwareUpdates,
+  downloadOfficialSoftwareJar,
+  getProjectLabel,
+  isOfficialSoftwareProject,
+  isValidTargetJarName,
+  parseServerSoftware,
+  type DownloadedSoftwareArtifact,
+} from './server/softwareUpgradeService.ts';
 import { VelocityTelemetryEngine } from './server/velocityEngine.ts';
 import { RateLimitedTelemetryScheduler } from './server/telemetryScheduler.ts';
 import {
@@ -173,7 +182,7 @@ async function bootstrap() {
   const hasPrebuiltNodeJar = fsSync.existsSync(PREBUILT_NODE_BRIDGE_JAR_PATH);
   const appVersion = readAppVersionFromPackageJson(
     path.resolve(process.cwd(), 'package.json'),
-    '1.0'
+    '1.1'
   );
   const latestBridgePluginVersion = appVersion;
   const latestNodeBridgeVersion = appVersion;
@@ -2689,6 +2698,192 @@ async function bootstrap() {
     }
   });
 
+  const UPGRADE_CHUNK_BYTES = 2 * 1024 * 1024;
+  let proxyUpgradeInFlight = false;
+  const nodeUpgradeInFlight = new Set<string>();
+
+  async function streamOfficialArtifactOverBridge(params: {
+    prefix: 'proxy' | 'server';
+    artifact: DownloadedSoftwareArtifact;
+    targetJar: string;
+    callRpc: (
+      action: string,
+      payload?: Record<string, unknown>,
+      timeoutMs?: number
+    ) => Promise<{ ok: boolean; message?: string; data?: Record<string, unknown> }>;
+  }): Promise<{
+    backupJar: string | null;
+    stagedJar: string | null;
+    message: string;
+  }> {
+    const { prefix, artifact, targetJar, callRpc } = params;
+    const beginRes = await callRpc(
+      `${prefix}.upgrade.begin`,
+      {
+        targetJar,
+        expectedSize: artifact.sizeBytes,
+        checksumAlgorithm: artifact.checksumAlgorithm,
+        checksum: artifact.checksum,
+      },
+      20_000
+    );
+    if (!beginRes.ok || typeof beginRes.data?.sessionId !== 'string') {
+      throw new Error(beginRes.message || 'Bridge declined upgrade session');
+    }
+
+    const sessionId = beginRes.data.sessionId;
+    try {
+      for (let offset = 0; offset < artifact.buffer.byteLength; offset += UPGRADE_CHUNK_BYTES) {
+        const slice = artifact.buffer.subarray(
+          offset,
+          Math.min(offset + UPGRADE_CHUNK_BYTES, artifact.buffer.byteLength)
+        );
+        const chunkRes = await callRpc(
+          `${prefix}.upgrade.chunk`,
+          {
+            sessionId,
+            data: slice.toString('base64'),
+          },
+          45_000
+        );
+        if (!chunkRes.ok) {
+          throw new Error(chunkRes.message || 'Failed while transferring JAR chunk');
+        }
+      }
+
+      const commitRes = await callRpc(`${prefix}.upgrade.commit`, { sessionId }, 60_000);
+      if (!commitRes.ok) {
+        throw new Error(commitRes.message || 'Bridge failed to verify and install upgraded JAR');
+      }
+
+      return {
+        backupJar:
+          typeof commitRes.data?.backupJar === 'string' ? commitRes.data.backupJar : null,
+        stagedJar:
+          typeof commitRes.data?.stagedJar === 'string' ? commitRes.data.stagedJar : null,
+        message: commitRes.message || `Installed ${targetJar}`,
+      };
+    } catch (err) {
+      await callRpc(`${prefix}.upgrade.abort`, { sessionId }, 10_000).catch(() => undefined);
+      throw err;
+    }
+  }
+
+  app.get('/api/proxy/software/updates', requireAuth, async (_req, res) => {
+    const stateSnapshot = engine.getState();
+    const currentRaw =
+      stateSnapshot.bridge.connected && stateSnapshot.bridge.proxyVersion
+        ? stateSnapshot.bridge.proxyVersion
+        : stateSnapshot.velocityUpdate.currentVersion || '';
+
+    let detectedJarFileName: string | null = null;
+    let rootJars: string[] = [];
+    let upgradeSupportedByBridge = false;
+
+    if (stateSnapshot.bridge.connected) {
+      try {
+        const info = await bridgeManager.callRpc('proxy.upgrade.info', {}, 10_000);
+        if (info.ok && info.data) {
+          upgradeSupportedByBridge = true;
+          if (typeof info.data.detectedJarFileName === 'string') {
+            detectedJarFileName = info.data.detectedJarFileName;
+          }
+          if (Array.isArray(info.data.rootJars)) {
+            rootJars = info.data.rootJars.filter(
+              (item): item is string => typeof item === 'string' && isValidTargetJarName(item)
+            );
+          }
+        }
+      } catch {
+        upgradeSupportedByBridge = false;
+      }
+    }
+
+    const status = await checkOfficialSoftwareUpdates({
+      project: 'velocity',
+      currentRaw,
+      bridgeConnected: stateSnapshot.bridge.connected,
+      upgradeSupportedByBridge,
+      detectedJarFileName,
+      rootJars,
+    });
+    res.json(status);
+  });
+
+  app.post('/api/proxy/software/upgrade', requireAuth, async (req, res) => {
+    if (proxyUpgradeInFlight) {
+      res.status(409).json({ error: 'A Velocity proxy upgrade is already in progress' });
+      return;
+    }
+    const version = typeof req.body?.version === 'string' ? req.body.version.trim() : '';
+    const targetJar = typeof req.body?.targetJar === 'string' ? req.body.targetJar.trim() : '';
+    const requestedBuild =
+      req.body?.build !== undefined && req.body?.build !== null && req.body?.build !== ''
+        ? Number(req.body.build)
+        : undefined;
+
+    if (!version) {
+      res.status(400).json({ error: 'Target Velocity version is required' });
+      return;
+    }
+    if (!isValidTargetJarName(targetJar)) {
+      res.status(400).json({
+        error: 'Target JAR must be a simple filename ending in .jar (for example: velocity.jar)',
+      });
+      return;
+    }
+    if (requestedBuild !== undefined && (!Number.isSafeInteger(requestedBuild) || requestedBuild <= 0)) {
+      res.status(400).json({ error: 'Invalid Velocity build number' });
+      return;
+    }
+    if (!engine.getState().bridge.connected) {
+      res.status(409).json({ error: 'Connect craftmatrix-proxy before upgrading Velocity' });
+      return;
+    }
+
+    proxyUpgradeInFlight = true;
+    try {
+      const artifact = await downloadOfficialSoftwareJar('velocity', version, requestedBuild);
+      const outcome = await streamOfficialArtifactOverBridge({
+        prefix: 'proxy',
+        artifact,
+        targetJar,
+        callRpc: (action, payload, timeoutMs) =>
+          bridgeManager.callRpc(action, payload, timeoutMs),
+      });
+
+      const evt = engine.addEvent(
+        'proxy',
+        outcome.stagedJar ? 'warning' : 'success',
+        `Upgraded Velocity JAR (${targetJar}) to ${artifact.version} b${artifact.build} from PaperMC official source`
+      );
+      broadcast({ type: 'event:new', payload: evt });
+      const latestLog = engine.getLatestLog();
+      if (latestLog) broadcast({ type: 'log:new', payload: latestLog });
+
+      res.json({
+        ok: true,
+        project: 'velocity',
+        version: artifact.version,
+        build: artifact.build,
+        targetJar,
+        backupJar: outcome.backupJar,
+        stagedJar: outcome.stagedJar,
+        fileName: artifact.fileName,
+        sizeBytes: artifact.sizeBytes,
+        checksumAlgorithm: artifact.checksumAlgorithm,
+        checksum: artifact.checksum,
+        restartRequired: true,
+        message: outcome.message,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Velocity upgrade failed';
+      res.status(400).json({ error: translateBridgeTomlRpcError(msg) });
+    } finally {
+      proxyUpgradeInFlight = false;
+    }
+  });
+
   app.post('/api/players/:username/kick', requireAuth, async (req, res) => {
     const username = req.params.username.trim();
     if (!/^[a-zA-Z0-9_]{1,16}$/.test(username)) {
@@ -4518,6 +4713,154 @@ async function bootstrap() {
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'craftmatrix-server is not connected';
       res.status(400).json({ error: translateNodeConfigRpcError(msg, backend.name) });
+    }
+  });
+
+  app.get('/api/nodes/:id/software/updates', requireAuth, async (req, res) => {
+    const backend = engine.getBackendById(req.params.id);
+    if (!backend) {
+      res.status(404).json({ error: 'Backend server not found' });
+      return;
+    }
+    const currentRaw = backend.nodeBridge?.serverSoftware || backend.version || '';
+    const parsed = parseServerSoftware(currentRaw);
+    const requestedProject = typeof req.query?.project === 'string' ? req.query.project.trim().toLowerCase() : '';
+    const project =
+      requestedProject && isOfficialSoftwareProject(requestedProject) && requestedProject !== 'velocity'
+        ? requestedProject
+        : parsed.project && parsed.project !== 'velocity'
+        ? parsed.project
+        : null;
+
+    let detectedJarFileName: string | null = null;
+    let rootJars: string[] = [];
+    let upgradeSupportedByBridge = false;
+    const bridgeConnected = Boolean(backend.nodeBridge?.connected);
+
+    if (bridgeConnected) {
+      try {
+        const info = await nodeBridgeManager.callRpc(backend.id, 'server.upgrade.info', {}, 10_000);
+        if (info.ok && info.data) {
+          upgradeSupportedByBridge = true;
+          if (typeof info.data.detectedJarFileName === 'string') {
+            detectedJarFileName = info.data.detectedJarFileName;
+          }
+          if (Array.isArray(info.data.rootJars)) {
+            rootJars = info.data.rootJars.filter(
+              (item): item is string => typeof item === 'string' && isValidTargetJarName(item)
+            );
+          }
+        }
+      } catch {
+        upgradeSupportedByBridge = false;
+      }
+    }
+
+    const status = await checkOfficialSoftwareUpdates({
+      project,
+      currentRaw,
+      bridgeConnected,
+      upgradeSupportedByBridge,
+      detectedJarFileName,
+      rootJars,
+    });
+    res.json(status);
+  });
+
+  app.post('/api/nodes/:id/software/upgrade', requireAuth, async (req, res) => {
+    const backend = engine.getBackendById(req.params.id);
+    if (!backend) {
+      res.status(404).json({ error: 'Backend server not found' });
+      return;
+    }
+    if (nodeUpgradeInFlight.has(backend.id)) {
+      res.status(409).json({ error: `An upgrade is already in progress for ${backend.name}` });
+      return;
+    }
+
+    const currentRaw = backend.nodeBridge?.serverSoftware || backend.version || '';
+    const parsed = parseServerSoftware(currentRaw);
+    const bodyProject = typeof req.body?.project === 'string' ? req.body.project.trim().toLowerCase() : '';
+    const project =
+      bodyProject && isOfficialSoftwareProject(bodyProject) && bodyProject !== 'velocity'
+        ? bodyProject
+        : parsed.project && parsed.project !== 'velocity'
+        ? parsed.project
+        : null;
+
+    if (!project) {
+      res.status(400).json({
+        error: 'Automated official upgrades are supported for Paper, Folia, and Purpur servers.',
+      });
+      return;
+    }
+
+    const version = typeof req.body?.version === 'string' ? req.body.version.trim() : '';
+    const targetJar = typeof req.body?.targetJar === 'string' ? req.body.targetJar.trim() : '';
+    const requestedBuild =
+      req.body?.build !== undefined && req.body?.build !== null && req.body?.build !== ''
+        ? Number(req.body.build)
+        : undefined;
+
+    if (!version) {
+      res.status(400).json({ error: `Target ${getProjectLabel(project)} version is required` });
+      return;
+    }
+    if (!isValidTargetJarName(targetJar)) {
+      res.status(400).json({
+        error: 'Target JAR must be a simple filename ending in .jar (for example: server.jar)',
+      });
+      return;
+    }
+    if (requestedBuild !== undefined && (!Number.isSafeInteger(requestedBuild) || requestedBuild <= 0)) {
+      res.status(400).json({ error: 'Invalid build number' });
+      return;
+    }
+    if (!backend.nodeBridge?.connected) {
+      res.status(409).json({ error: `Connect craftmatrix-server on ${backend.name} before upgrading` });
+      return;
+    }
+
+    nodeUpgradeInFlight.add(backend.id);
+    try {
+      const artifact = await downloadOfficialSoftwareJar(project, version, requestedBuild);
+      const outcome = await streamOfficialArtifactOverBridge({
+        prefix: 'server',
+        artifact,
+        targetJar,
+        callRpc: (action, payload, timeoutMs) =>
+          nodeBridgeManager.callRpc(backend.id, action, payload, timeoutMs),
+      });
+
+      const evt = engine.addEvent(
+        'node',
+        outcome.stagedJar ? 'warning' : 'success',
+        `Upgraded ${backend.name} (${targetJar}) to ${getProjectLabel(project)} ${artifact.version} b${artifact.build} from official source`
+      );
+      broadcast({ type: 'event:new', payload: evt });
+      const latestLog = engine.getLatestLog();
+      if (latestLog) broadcast({ type: 'log:new', payload: latestLog });
+
+      res.json({
+        ok: true,
+        project,
+        version: artifact.version,
+        build: artifact.build,
+        targetJar,
+        backupJar: outcome.backupJar,
+        stagedJar: outcome.stagedJar,
+        fileName: artifact.fileName,
+        sizeBytes: artifact.sizeBytes,
+        checksumAlgorithm: artifact.checksumAlgorithm,
+        checksum: artifact.checksum,
+        restartRequired: true,
+        message: outcome.message,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Server upgrade failed';
+      res.status(400).json({ error: translateNodeConfigRpcError(msg, backend.name) });
+    } finally {
+      nodeUpgradeInFlight.delete(backend.id);
     }
   });
 

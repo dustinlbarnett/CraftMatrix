@@ -16,6 +16,7 @@ import type {
   LogStorageStats,
   MemoryHistoryQueryResponse,
   NodeBridgeStatus,
+  OfficialSoftwareProject,
   PendingPluginRemoval,
   PlayersDelta,
   PluginsDelta,
@@ -24,6 +25,8 @@ import type {
   ServerConfigSaveResult,
   ServerConfigState,
   SetupTestResult,
+  SoftwareUpgradeResult,
+  SoftwareUpgradeStatus,
   SqliteStorageStats,
   VelocityDashboardState,
   VelocityTomlSaveResult,
@@ -1164,6 +1167,50 @@ export function useVelocitySocket({ enabled, token, onUnauthorized }: UseVelocit
     [requestJson]
   );
 
+  const fetchProxySoftwareUpdates = useCallback(
+    () => requestJson<SoftwareUpgradeStatus>('/api/proxy/software/updates'),
+    [requestJson]
+  );
+
+  const upgradeProxySoftware = useCallback(
+    (payload: { version: string; build?: number; targetJar: string }) =>
+      requestJson<SoftwareUpgradeResult>('/api/proxy/software/upgrade', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    [requestJson]
+  );
+
+  const fetchNodeSoftwareUpdates = useCallback(
+    (nodeId: string, project?: Exclude<OfficialSoftwareProject, 'velocity'>) => {
+      const query = project ? `?project=${encodeURIComponent(project)}` : '';
+      return requestJson<SoftwareUpgradeStatus>(
+        `/api/nodes/${encodeURIComponent(nodeId)}/software/updates${query}`
+      );
+    },
+    [requestJson]
+  );
+
+  const upgradeNodeSoftware = useCallback(
+    (
+      nodeId: string,
+      payload: {
+        project?: Exclude<OfficialSoftwareProject, 'velocity'>;
+        version: string;
+        build?: number;
+        targetJar: string;
+      }
+    ) =>
+      requestJson<SoftwareUpgradeResult>(
+        `/api/nodes/${encodeURIComponent(nodeId)}/software/upgrade`,
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }
+      ),
+    [requestJson]
+  );
+
   return {
     state,
     wsState,
@@ -1230,5 +1277,9 @@ export function useVelocitySocket({ enabled, token, onUnauthorized }: UseVelocit
     sendTestEmailAlert,
     fetchEmailAlertHistory,
     clearEmailAlertHistory,
+    fetchProxySoftwareUpdates,
+    upgradeProxySoftware,
+    fetchNodeSoftwareUpdates,
+    upgradeNodeSoftware,
   };
 }

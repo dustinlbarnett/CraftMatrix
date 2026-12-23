@@ -24,14 +24,18 @@ import type {
   LatencyHistoryQueryResponse,
   LogHistoryQueryResponse,
   MemoryHistoryQueryResponse,
+  OfficialSoftwareProject,
   ProxyStatus,
   ServerConfigFilesResponse,
   ServerConfigSaveResult,
   ServerConfigState,
+  SoftwareUpgradeResult,
+  SoftwareUpgradeStatus,
 } from '../types/velocity';
 import { ServerConfigPanel } from './ServerConfigPanel';
 import { ServerLatencyTile } from './ServerLatencyTile';
 import { ServerMemoryTile, formatMemory } from './ServerMemoryTile';
+import { SoftwareUpgradeCard } from './SoftwareUpgradeCard';
 import { FileManagerPanel } from './FileManagerPanel';
 import { TerminalPanel } from './TerminalPanel';
 
@@ -91,6 +95,20 @@ interface MinecraftServerDetailPanelProps {
   onRunNodeCommand: (nodeId: string, command: string) => Promise<unknown>;
   onClearNodeLogs: (nodeId: string) => Promise<unknown>;
   onLoadOlderLogs?: (targetId: string, beforeTs?: number) => Promise<LogHistoryQueryResponse>;
+  onShutdownNode: (nodeId: string, reason?: string) => Promise<unknown>;
+  onCheckSoftwareUpdates: (
+    nodeId: string,
+    project?: Exclude<OfficialSoftwareProject, 'velocity'>
+  ) => Promise<SoftwareUpgradeStatus>;
+  onUpgradeSoftware: (
+    nodeId: string,
+    payload: {
+      project?: Exclude<OfficialSoftwareProject, 'velocity'>;
+      version: string;
+      build?: number;
+      targetJar: string;
+    }
+  ) => Promise<SoftwareUpgradeResult>;
 }
 
 export function MinecraftServerDetailPanel({
@@ -126,6 +144,9 @@ export function MinecraftServerDetailPanel({
   onRunNodeCommand,
   onClearNodeLogs,
   onLoadOlderLogs,
+  onShutdownNode,
+  onCheckSoftwareUpdates,
+  onUpgradeSoftware,
 }: MinecraftServerDetailPanelProps) {
   const [pinging, setPinging] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
@@ -536,6 +557,19 @@ export function MinecraftServerDetailPanel({
             currentMemory={node.nodeBridge?.memory ?? null}
             sqliteEnabled={sqliteEnabled}
             onFetchMemoryHistory={onFetchMemoryHistory}
+          />
+
+          <SoftwareUpgradeCard
+            title="Server Software Upgrade (Official Source)"
+            targetLabel={node.name}
+            pluginName="craftmatrix-server"
+            bridgeConnected={nodeBridgeConnected}
+            onCheckUpdates={() => onCheckSoftwareUpdates(node.id)}
+            onUpgrade={(payload) => onUpgradeSoftware(node.id, payload)}
+            onShutdownToRestart={() =>
+              onShutdownNode(node.id, 'Restarting server to apply official software upgrade')
+            }
+            defaultProjectLabel={node.nodeBridge?.serverSoftware || 'Server software'}
           />
 
           {/* craftmatrix-server Pairing & Token Panel */}

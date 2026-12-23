@@ -545,3 +545,52 @@ export interface ServerFileSaveResponse {
   message?: string;
 }
 
+export type OfficialSoftwareProject = 'velocity' | 'paper' | 'folia' | 'purpur';
+
+export interface SoftwareVersionOption {
+  version: string;
+  family: string;
+  isSnapshot: boolean;
+}
+
+export interface SoftwareUpgradeStatus {
+  supported: boolean;
+  project: OfficialSoftwareProject | null;
+  projectLabel: string;
+  sourceName: string | null;
+  sourceUrl: string | null;
+  checksumAlgorithm: 'sha256' | 'md5' | null;
+  currentRaw: string;
+  currentVersion: string | null;
+  currentBuild: number | null;
+  latestVersion: string | null;
+  latestBuild: number | null;
+  latestBuildChannel: string | null;
+  latestBuildTime: string | null;
+  latestFileName: string | null;
+  latestFileSize: number | null;
+  outdated: boolean;
+  availableVersions: SoftwareVersionOption[];
+  detectedJarFileName: string | null;
+  rootJars: string[];
+  bridgeConnected: boolean;
+  upgradeSupportedByBridge: boolean;
+  checkedAt: number;
+  error: string | null;
+}
+
+export interface SoftwareUpgradeResult {
+  ok: boolean;
+  project: OfficialSoftwareProject;
+  version: string;
+  build: number;
+  targetJar: string;
+  backupJar: string | null;
+  stagedJar: string | null;
+  fileName: string;
+  sizeBytes: number;
+  checksumAlgorithm: 'sha256' | 'md5';
+  checksum: string;
+  restartRequired: boolean;
+  message: string;
+}

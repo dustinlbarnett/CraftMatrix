@@ -33,12 +33,15 @@ import type {
   ProxyConfig,
   ProxyMetrics,
   ProxyStatus,
+  SoftwareUpgradeResult,
+  SoftwareUpgradeStatus,
   VelocityTomlSaveResult,
   VelocityTomlState,
 } from '../types/velocity';
 import { VelocityTomlPanel } from './VelocityTomlPanel';
 import { ServerLatencyTile } from './ServerLatencyTile';
 import { ServerMemoryTile, formatMemory } from './ServerMemoryTile';
+import { SoftwareUpgradeCard } from './SoftwareUpgradeCard';
 import { FileManagerPanel } from './FileManagerPanel';
 import { TerminalPanel } from './TerminalPanel';
 
@@ -92,6 +95,12 @@ interface VelocityServerDetailPanelProps {
   onRunNodeCommand: (nodeId: string, command: string) => Promise<unknown>;
   onClearNodeLogs: (nodeId: string) => Promise<unknown>;
   onLoadOlderLogs?: (targetId: string, beforeTs?: number) => Promise<LogHistoryQueryResponse>;
+  onCheckSoftwareUpdates: () => Promise<SoftwareUpgradeStatus>;
+  onUpgradeSoftware: (payload: {
+    version: string;
+    build?: number;
+    targetJar: string;
+  }) => Promise<SoftwareUpgradeResult>;
 }
 
 function formatUptime(seconds: number): string {
@@ -142,6 +151,8 @@ export function VelocityServerDetailPanel({
   onRunNodeCommand,
   onClearNodeLogs,
   onLoadOlderLogs,
+  onCheckSoftwareUpdates,
+  onUpgradeSoftware,
 }: VelocityServerDetailPanelProps) {
   const [name, setName] = useState(config.name);
   const [host, setHost] = useState(config.host);
@@ -683,6 +694,19 @@ export function VelocityServerDetailPanel({
             currentMemory={bridge.memory ?? null}
             sqliteEnabled={sqliteEnabled}
             onFetchMemoryHistory={onFetchMemoryHistory}
+          />
+
+          <SoftwareUpgradeCard
+            title="Velocity Proxy Upgrade (Official Source)"
+            targetLabel={config.name}
+            pluginName="craftmatrix-proxy"
+            bridgeConnected={bridge.connected}
+            onCheckUpdates={onCheckSoftwareUpdates}
+            onUpgrade={onUpgradeSoftware}
+            onShutdownToRestart={() =>
+              onShutdownProxy('Restarting Velocity to apply official software upgrade')
+            }
+            defaultProjectLabel="Velocity"
           />
 
           {/* Velocity Proxy Endpoint Configuration */}
