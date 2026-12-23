@@ -8,7 +8,7 @@ Self-hosted control plane for managing **Velocity** proxies and **Paper/Spigot/P
 
 ## Features
 
-- **Servers & Companion Plugins** — Connect Velocity via `craftmatrix-proxy` (`/bridge`) and Minecraft servers via `craftmatrix-server` (`/node-bridge`) over outbound WebSockets with per-instance tokens.
+- **Servers & Companion Plugins** — Connect Velocity via `craftmatrix-proxy` (`/bridge`) and Minecraft servers via `craftmatrix-server` (`/node-bridge`) over outbound WebSockets with per-instance tokens. Minecraft servers connected to velocity are automatically added.
 - **Overview & Telemetry** — Live status, player counts, JVM heap usage, update checks (PaperMC Fill v3 / Hangar v1), and historical latency charts stored in SQLite.
 - **Players** — Live roster with one-click kick and transfer between registered backend servers.
 - **Plugins** — Browse, install, update, toggle, and uninstall PaperMC Hangar plugins for both Velocity and backend servers.
