@@ -854,10 +854,119 @@ public class CraftMatrixBridgePlugin {
                 case "proxy.upgrade.commit" -> handleUpgradeCommit(id, params);
                 case "proxy.upgrade.abort" -> handleUpgradeAbort(id, params);
 
+                case "bridge.self_update" -> handleSelfUpdate(id, params);
+
                 default -> sendRpcResult(id, false, "Unsupported bridge action: " + action, null);
             }
         } catch (Exception ex) {
             sendRpcResult(id, false, ex.getMessage() != null ? ex.getMessage() : "Bridge action failed", null);
+        }
+    }
+
+    private void handleSelfUpdate(String id, JsonObject params) throws Exception {
+        if (!params.has("contentBase64") || !params.get("contentBase64").isJsonPrimitive()) {
+            sendRpcResult(id, false, "Plugin JAR payload is required", null);
+            return;
+        }
+        String expectedSha = params.has("sha256") && params.get("sha256").isJsonPrimitive()
+            ? params.get("sha256").getAsString().trim().toLowerCase(Locale.ROOT)
+            : "";
+        if (expectedSha.length() != 64 || !expectedSha.matches("^[a-f0-9]+$")) {
+            sendRpcResult(id, false, "Valid SHA-256 checksum is required for plugin self-update", null);
+            return;
+        }
+
+        byte[] bytes = Base64.getDecoder().decode(params.get("contentBase64").getAsString());
+        if (bytes.length < 4 || bytes.length > 16 * 1024 * 1024) {
+            sendRpcResult(id, false, "Plugin JAR size is invalid or exceeds 16 MB limit", null);
+            return;
+        }
+        if (bytes[0] != 0x50 || bytes[1] != 0x4B || bytes[2] != 0x03 || bytes[3] != 0x04) {
+            sendRpcResult(id, false, "Plugin update payload is not a valid JAR archive", null);
+            return;
+        }
+
+        String actualSha = sha256Hex(bytes);
+        if (!actualSha.equals(expectedSha)) {
+            sendRpcResult(id, false, "SHA-256 mismatch on Velocity host; aborted plugin update", null);
+            return;
+        }
+
+        Files.createDirectories(pluginsDirectory);
+        Path realPluginsDir = pluginsDirectory.toRealPath();
+        String targetJar = "craftmatrix-proxy.jar";
+        try {
+            var cs = CraftMatrixBridgePlugin.class.getProtectionDomain() != null
+                ? CraftMatrixBridgePlugin.class.getProtectionDomain().getCodeSource()
+                : null;
+            if (cs != null && cs.getLocation() != null) {
+                Path selfPath = Path.of(cs.getLocation().toURI()).toAbsolutePath().normalize();
+                if (selfPath.getParent() != null && selfPath.getParent().toRealPath().equals(realPluginsDir)) {
+                    String candidate = selfPath.getFileName().toString();
+                    if (isValidJarBasename(candidate)) {
+                        targetJar = candidate;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+
+        Path targetPath = realPluginsDir.resolve(targetJar).normalize();
+        if (!realPluginsDir.equals(targetPath.getParent()) || Files.isSymbolicLink(targetPath)) {
+            sendRpcResult(id, false, "Target plugin JAR path escapes plugins/ or is a symlink", null);
+            return;
+        }
+
+        Path tempPath = realPluginsDir.resolve(targetJar + ".craftmatrix.tmp-" + UUID.randomUUID()).normalize();
+        if (!realPluginsDir.equals(tempPath.getParent())) {
+            sendRpcResult(id, false, "Temporary plugin update path escapes plugins/", null);
+            return;
+        }
+
+        Files.write(tempPath, bytes);
+        try {
+            String backupName = null;
+            if (Files.exists(targetPath)) {
+                Path backupPath = realPluginsDir.resolve(targetJar + ".bak").normalize();
+                if (!realPluginsDir.equals(backupPath.getParent()) || Files.isSymbolicLink(backupPath)) {
+                    Files.deleteIfExists(tempPath);
+                    sendRpcResult(id, false, "Plugin backup path escapes plugins/ or is a symlink", null);
+                    return;
+                }
+                Files.copy(targetPath, backupPath, StandardCopyOption.REPLACE_EXISTING);
+                backupName = backupPath.getFileName().toString();
+            }
+
+            String stagedJar = null;
+            try {
+                try {
+                    Files.move(tempPath, targetPath, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                } catch (IOException atomicEx) {
+                    Files.move(tempPath, targetPath, StandardCopyOption.REPLACE_EXISTING);
+                }
+            } catch (IOException lockEx) {
+                Path stagedPath = realPluginsDir.resolve(targetJar + ".upgrade.jar").normalize();
+                Files.move(tempPath, stagedPath, StandardCopyOption.REPLACE_EXISTING);
+                stagedJar = stagedPath.getFileName().toString();
+            }
+
+            JsonObject data = new JsonObject();
+            data.addProperty("targetJar", targetJar);
+            data.addProperty("sizeBytes", bytes.length);
+            data.addProperty("sha256", actualSha);
+            if (backupName != null) data.addProperty("backupJar", backupName);
+            if (stagedJar != null) data.addProperty("stagedJar", stagedJar);
+
+            String msg = stagedJar != null
+                ? "Verified and staged as plugins/" + stagedJar + " because " + targetJar + " is locked. Stop Velocity and replace it to finish updating."
+                : "Verified and updated plugins/" + targetJar + (backupName != null ? " (backup: " + backupName + ")" : "") + ". Restart Velocity to load it.";
+            sendRpcResult(id, true, msg, null, data);
+        } catch (IOException ex) {
+            try {
+                Files.deleteIfExists(tempPath);
+            } catch (IOException ignored) {
+            }
+            throw ex;
         }
     }
 

@@ -19,6 +19,7 @@ import type {
   OfficialSoftwareProject,
   PendingPluginRemoval,
   PlayersDelta,
+  PluginSelfUpdateResult,
   PluginsDelta,
   ProxyConfig,
   ServerConfigFilesResponse,
@@ -1211,6 +1212,25 @@ export function useVelocitySocket({ enabled, token, onUnauthorized }: UseVelocit
     [requestJson]
   );
 
+  const updateBridgePlugin = useCallback(
+    () =>
+      requestJson<PluginSelfUpdateResult>('/api/bridge/plugin/update', {
+        method: 'POST',
+      }),
+    [requestJson]
+  );
+
+  const updateNodeBridgePlugin = useCallback(
+    (nodeId: string) =>
+      requestJson<PluginSelfUpdateResult>(
+        `/api/nodes/${encodeURIComponent(nodeId)}/bridge/plugin/update`,
+        {
+          method: 'POST',
+        }
+      ),
+    [requestJson]
+  );
+
   return {
     state,
     wsState,
@@ -1281,5 +1301,7 @@ export function useVelocitySocket({ enabled, token, onUnauthorized }: UseVelocit
     upgradeProxySoftware,
     fetchNodeSoftwareUpdates,
     upgradeNodeSoftware,
+    updateBridgePlugin,
+    updateNodeBridgePlugin,
   };
 }

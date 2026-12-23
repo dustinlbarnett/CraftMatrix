@@ -202,6 +202,8 @@ export default function App() {
     upgradeProxySoftware,
     fetchNodeSoftwareUpdates,
     upgradeNodeSoftware,
+    updateBridgePlugin,
+    updateNodeBridgePlugin,
   } = useVelocitySocket({
     enabled: isConfigured && isAuthenticated,
     token: isConfigured ? authToken : null,
@@ -708,6 +710,8 @@ export default function App() {
                   onUpgradeProxySoftware={upgradeProxySoftware}
                   onCheckNodeSoftwareUpdates={fetchNodeSoftwareUpdates}
                   onUpgradeNodeSoftware={upgradeNodeSoftware}
+                  onUpdateBridgePlugin={updateBridgePlugin}
+                  onUpdateNodeBridgePlugin={updateNodeBridgePlugin}
                 />
               ) : activeTab === 'players' ? (
                 <PlayersPanel

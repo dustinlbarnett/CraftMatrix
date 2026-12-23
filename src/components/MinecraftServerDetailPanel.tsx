@@ -13,8 +13,10 @@ import {
   FolderOpen,
   KeyRound,
   Link2,
+  Power,
   RefreshCw,
   RotateCcw,
+  ShieldCheck,
   Terminal,
   Trash2,
 } from 'lucide-react';
@@ -25,6 +27,7 @@ import type {
   LogHistoryQueryResponse,
   MemoryHistoryQueryResponse,
   OfficialSoftwareProject,
+  PluginSelfUpdateResult,
   ProxyStatus,
   ServerConfigFilesResponse,
   ServerConfigSaveResult,
@@ -109,6 +112,7 @@ interface MinecraftServerDetailPanelProps {
       targetJar: string;
     }
   ) => Promise<SoftwareUpgradeResult>;
+  onUpdateNodeBridgePlugin: (nodeId: string) => Promise<PluginSelfUpdateResult>;
 }
 
 export function MinecraftServerDetailPanel({
@@ -147,6 +151,7 @@ export function MinecraftServerDetailPanel({
   onShutdownNode,
   onCheckSoftwareUpdates,
   onUpgradeSoftware,
+  onUpdateNodeBridgePlugin,
 }: MinecraftServerDetailPanelProps) {
   const [pinging, setPinging] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
@@ -159,9 +164,30 @@ export function MinecraftServerDetailPanel({
   const [confirmRotateToken, setConfirmRotateToken] = useState(false);
   const [copiedField, setCopiedField] = useState<'url' | 'token' | null>(null);
   const [downloadingAsset, setDownloadingAsset] = useState<string | null>(null);
+  const [confirmPluginUpdate, setConfirmPluginUpdate] = useState(false);
+  const [updatingPlugin, setUpdatingPlugin] = useState(false);
+  const [pluginUpdateResult, setPluginUpdateResult] = useState<PluginSelfUpdateResult | null>(null);
+  const [pluginUpdateError, setPluginUpdateError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(
     null
   );
+
+  const handleUpdateNodePlugin = async () => {
+    setUpdatingPlugin(true);
+    setConfirmPluginUpdate(false);
+    setPluginUpdateError(null);
+    setPluginUpdateResult(null);
+    try {
+      const res = await onUpdateNodeBridgePlugin(node.id);
+      setPluginUpdateResult(res);
+    } catch (err) {
+      setPluginUpdateError(
+        err instanceof Error ? err.message : 'Failed to update craftmatrix-server plugin'
+      );
+    } finally {
+      setUpdatingPlugin(false);
+    }
+  };
 
   const nodeBridgeConnected = Boolean(node.nodeBridge?.connected);
   const effectiveBridgeUrl = revealedUrl || nodeBridgeUrl || 'ws://127.0.0.1:3000/node-bridge';
@@ -632,17 +658,89 @@ export function MinecraftServerDetailPanel({
               </div>
             </div>
 
-            {nodeBridgeConnected && node.nodeBridge?.updateAvailable && (
-              <div className="p-3.5 bg-amber-50 dark:bg-amber-950/25 border border-amber-200 dark:border-amber-800/60 flex items-start gap-2.5 text-xs text-amber-900 dark:text-amber-200">
-                <ArrowUpCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-                <span>
-                  An updated <span className="font-mono">craftmatrix-server</span> release is available (
-                  <span className="font-mono tabular-nums">
-                    v{node.nodeBridge.pluginVersion ?? '?'} → v{node.nodeBridge.latestPluginVersion}
+            {nodeBridgeConnected && node.nodeBridge?.updateAvailable && !pluginUpdateResult && (
+              <div className="p-3.5 bg-amber-50 dark:bg-amber-950/25 border border-amber-200 dark:border-amber-800/60 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-900 dark:text-amber-200">
+                <div className="flex items-start gap-2.5 max-w-xl">
+                  <ArrowUpCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                  <span>
+                    An updated <span className="font-mono">craftmatrix-server</span> release is available (
+                    <span className="font-mono tabular-nums">
+                      v{node.nodeBridge.pluginVersion ?? '?'} → v{node.nodeBridge.latestPluginVersion}
+                    </span>
+                    ).{' '}
+                    {hasPrebuiltNodeJar
+                      ? `Push the verified JAR directly to plugins/ and restart ${node.name}.`
+                      : `No prebuilt craftmatrix-server.jar is bundled on this server yet; download the kit below or place the built JAR in public-assets/.`}
                   </span>
-                  ). Download the updated craftmatrix-server Kit {hasPrebuiltNodeJar ? 'or Plugin JAR ' : ''}
-                  below and restart <span className="font-mono">{node.name}</span> to update.
-                </span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  {confirmPluginUpdate ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmPluginUpdate(false)}
+                        disabled={updatingPlugin}
+                        className="px-2.5 py-1.5 text-xs font-medium bg-white dark:bg-[#0A0E17] border border-amber-300 dark:border-amber-700/70 text-amber-900 dark:text-amber-200 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleUpdateNodePlugin()}
+                        disabled={updatingPlugin || !hasPrebuiltNodeJar}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-amber-600 hover:bg-amber-500 text-white disabled:opacity-60 transition-colors cursor-pointer"
+                      >
+                        <ArrowUpCircle className="w-3.5 h-3.5" />
+                        Confirm Update
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmPluginUpdate(true)}
+                      disabled={updatingPlugin || !hasPrebuiltNodeJar}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-amber-600 hover:bg-amber-500 text-white disabled:opacity-50 transition-colors cursor-pointer"
+                    >
+                      <ArrowUpCircle className={`w-3.5 h-3.5 ${updatingPlugin ? 'animate-pulse' : ''}`} />
+                      {updatingPlugin
+                        ? 'Updating...'
+                        : `Update to v${node.nodeBridge.latestPluginVersion}`}
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {pluginUpdateError && (
+              <div className="p-3 bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/60 text-xs text-rose-800 dark:text-rose-200">
+                {pluginUpdateError}
+              </div>
+            )}
+
+            {pluginUpdateResult && (
+              <div className="p-3.5 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60 text-xs text-emerald-900 dark:text-emerald-200 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5 max-w-xl">
+                  <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                  <div className="space-y-0.5">
+                    <div className="font-medium">{pluginUpdateResult.message}</div>
+                    <div className="font-mono text-[11px] text-emerald-800/80 dark:text-emerald-300/80 break-all">
+                      SHA-256: {pluginUpdateResult.sha256}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void onShutdownNode(
+                      node.id,
+                      'Restarting server to load updated craftmatrix-server plugin'
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-amber-600 hover:bg-amber-500 text-white shrink-0 transition-colors cursor-pointer"
+                >
+                  <Power className="w-3.5 h-3.5" />
+                  Shut Down to Restart
+                </button>
               </div>
             )}
 

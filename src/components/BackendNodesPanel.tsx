@@ -21,6 +21,7 @@ import type {
   LogHistoryQueryResponse,
   MemoryHistoryQueryResponse,
   OfficialSoftwareProject,
+  PluginSelfUpdateResult,
   ProxyConfig,
   ProxyMetrics,
   ProxyStatus,
@@ -149,6 +150,8 @@ interface BackendNodesPanelProps {
       targetJar: string;
     }
   ) => Promise<SoftwareUpgradeResult>;
+  onUpdateBridgePlugin: () => Promise<PluginSelfUpdateResult>;
+  onUpdateNodeBridgePlugin: (nodeId: string) => Promise<PluginSelfUpdateResult>;
 }
 
 export function BackendNodesPanel({
@@ -211,6 +214,8 @@ export function BackendNodesPanel({
   onUpgradeProxySoftware,
   onCheckNodeSoftwareUpdates,
   onUpgradeNodeSoftware,
+  onUpdateBridgePlugin,
+  onUpdateNodeBridgePlugin,
 }: BackendNodesPanelProps) {
   const [showAddForm, setShowAddForm] = useState(false);
   const [name, setName] = useState('');
@@ -294,6 +299,7 @@ export function BackendNodesPanel({
         onLoadOlderLogs={onLoadOlderLogs}
         onCheckSoftwareUpdates={onCheckProxySoftwareUpdates}
         onUpgradeSoftware={onUpgradeProxySoftware}
+        onUpdateBridgePlugin={onUpdateBridgePlugin}
       />
     );
   }
@@ -336,6 +342,7 @@ export function BackendNodesPanel({
         onShutdownNode={onShutdownNode}
         onCheckSoftwareUpdates={onCheckNodeSoftwareUpdates}
         onUpgradeSoftware={onUpgradeNodeSoftware}
+        onUpdateNodeBridgePlugin={onUpdateNodeBridgePlugin}
       />
     );
   }

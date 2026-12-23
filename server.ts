@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import http from 'node:http';
@@ -2423,6 +2424,168 @@ async function bootstrap() {
     res.download(PREBUILT_BRIDGE_JAR_PATH, 'craftmatrix-proxy.jar');
   });
 
+  const MAX_PLUGIN_SELF_UPDATE_BYTES = 16 * 1024 * 1024;
+  const MAX_LEGACY_UPLOAD_BYTES = 8 * 1024 * 1024;
+  let proxyPluginUpdateInFlight = false;
+  const nodePluginUpdateInFlight = new Set<string>();
+
+  async function readAndVerifyLocalPluginJar(jarPath: string, pluginLabel: string) {
+    if (!fsSync.existsSync(jarPath)) {
+      throw new Error(
+        `No prebuilt ${pluginLabel}.jar is bundled on this server. Build the plugin kit and place ${pluginLabel}.jar in public-assets/ first.`
+      );
+    }
+    const buf = await fs.readFile(jarPath);
+    if (buf.byteLength < 4 || buf.byteLength > MAX_PLUGIN_SELF_UPDATE_BYTES) {
+      throw new Error(`Bundled ${pluginLabel}.jar size is invalid or exceeds 16 MB limit`);
+    }
+    if (buf[0] !== 0x50 || buf[1] !== 0x4b || buf[2] !== 0x03 || buf[3] !== 0x04) {
+      throw new Error(`Bundled ${pluginLabel}.jar is not a valid JAR archive`);
+    }
+    const sha256 = crypto.createHash('sha256').update(buf).digest('hex');
+    return {
+      buffer: buf,
+      base64: buf.toString('base64'),
+      sizeBytes: buf.byteLength,
+      sha256,
+    };
+  }
+
+  async function pushPluginSelfUpdate(params: {
+    pluginId: 'craftmatrix-proxy' | 'craftmatrix-server';
+    defaultFileName: string;
+    jarPath: string;
+    action: 'bridge.self_update' | 'node.self_update';
+    targetLabel: string;
+    version: string;
+    callRpc: (
+      action: string,
+      payload?: Record<string, unknown>,
+      timeoutMs?: number
+    ) => Promise<{ ok: boolean; message?: string; data?: Record<string, unknown> }>;
+  }) {
+    const jar = await readAndVerifyLocalPluginJar(params.jarPath, params.pluginId);
+    const selfRes = await params.callRpc(
+      params.action,
+      { contentBase64: jar.base64, sha256: jar.sha256 },
+      45_000
+    );
+
+    if (selfRes.ok) {
+      const targetJar =
+        typeof selfRes.data?.targetJar === 'string'
+          ? selfRes.data.targetJar
+          : params.defaultFileName;
+      const backupJar =
+        typeof selfRes.data?.backupJar === 'string' ? selfRes.data.backupJar : null;
+      const stagedJar =
+        typeof selfRes.data?.stagedJar === 'string' ? selfRes.data.stagedJar : null;
+      return {
+        ok: true as const,
+        pluginId: params.pluginId,
+        version: params.version,
+        targetJar,
+        backupJar,
+        stagedJar,
+        sizeBytes: jar.sizeBytes,
+        sha256: jar.sha256,
+        method: 'self_update' as const,
+        restartRequired: true,
+        message:
+          selfRes.message ||
+          `Updated plugins/${targetJar} to v${params.version}. Restart ${params.targetLabel} to load it.`,
+      };
+    }
+
+    const rawMsg = selfRes.message || '';
+    const isUnsupported =
+      rawMsg.includes('Unsupported bridge action') ||
+      rawMsg.includes('Unsupported node bridge action');
+
+    if (isUnsupported) {
+      if (jar.sizeBytes > MAX_LEGACY_UPLOAD_BYTES) {
+        throw new Error(
+          `${params.targetLabel} is running an older ${params.pluginId} JAR without self-update, and the new JAR exceeds the 8 MB File Manager upload limit. Replace plugins/${params.defaultFileName} manually and restart ${params.targetLabel}.`
+        );
+      }
+      const uploadRes = await params.callRpc(
+        'file.upload',
+        {
+          dir: 'plugins',
+          name: params.defaultFileName,
+          contentBase64: jar.base64,
+        },
+        45_000
+      );
+      if (!uploadRes.ok) {
+        const uploadMsg = uploadRes.message || '';
+        if (
+          uploadMsg.includes('Unsupported bridge action') ||
+          uploadMsg.includes('Unsupported node bridge action')
+        ) {
+          throw new Error(
+            `${params.targetLabel} is running a very old ${params.pluginId} JAR that does not support remote uploads. Replace plugins/${params.defaultFileName} once on the host and restart ${params.targetLabel} to enable one-click updates.`
+          );
+        }
+        throw new Error(uploadMsg || `Failed to upload ${params.defaultFileName}`);
+      }
+      return {
+        ok: true as const,
+        pluginId: params.pluginId,
+        version: params.version,
+        targetJar: params.defaultFileName,
+        backupJar: null,
+        stagedJar: null,
+        sizeBytes: jar.sizeBytes,
+        sha256: jar.sha256,
+        method: 'file_upload' as const,
+        restartRequired: true,
+        message: `Uploaded plugins/${params.defaultFileName} (v${params.version}) via legacy file upload. Restart ${params.targetLabel} to load it and enable verified self-updates.`,
+      };
+    }
+
+    throw new Error(rawMsg || `Failed to update ${params.pluginId}`);
+  }
+
+  app.post('/api/bridge/plugin/update', requireAuth, async (_req, res) => {
+    if (proxyPluginUpdateInFlight) {
+      res.status(409).json({ error: 'A craftmatrix-proxy plugin update is already in progress' });
+      return;
+    }
+    if (!engine.getState().bridge.connected) {
+      res.status(409).json({ error: 'Connect craftmatrix-proxy before pushing a plugin update' });
+      return;
+    }
+    proxyPluginUpdateInFlight = true;
+    try {
+      const outcome = await pushPluginSelfUpdate({
+        pluginId: 'craftmatrix-proxy',
+        defaultFileName: 'craftmatrix-proxy.jar',
+        jarPath: PREBUILT_BRIDGE_JAR_PATH,
+        action: 'bridge.self_update',
+        targetLabel: engine.getState().config.name || 'Velocity',
+        version: latestBridgePluginVersion,
+        callRpc: (action, payload, timeoutMs) =>
+          bridgeManager.callRpc(action, payload, timeoutMs),
+      });
+      const evt = engine.addEvent(
+        'proxy',
+        outcome.stagedJar ? 'warning' : 'success',
+        outcome.message
+      );
+      broadcast({ type: 'event:new', payload: evt });
+      const latestLog = engine.getLatestLog();
+      if (latestLog) broadcast({ type: 'log:new', payload: latestLog });
+      res.json(outcome);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to update craftmatrix-proxy plugin',
+      });
+    } finally {
+      proxyPluginUpdateInFlight = false;
+    }
+  });
+
   app.get('/api/bridge/plugin/config', requireAuth, (req, res) => {
     const token = persistedConfig?.bridge?.token || '';
     const bridgeUrl = resolveBridgeUrl(req);
@@ -3120,6 +3283,54 @@ async function bootstrap() {
       return;
     }
     res.download(PREBUILT_NODE_BRIDGE_JAR_PATH, 'craftmatrix-server.jar');
+  });
+
+  app.post('/api/nodes/:id/bridge/plugin/update', requireAuth, async (req, res) => {
+    const backend = engine.getBackendById(req.params.id);
+    if (!backend) {
+      res.status(404).json({ error: 'Backend server not found' });
+      return;
+    }
+    if (nodePluginUpdateInFlight.has(backend.id)) {
+      res.status(409).json({
+        error: `A craftmatrix-server plugin update is already in progress for ${backend.name}`,
+      });
+      return;
+    }
+    if (!backend.nodeBridge?.connected) {
+      res.status(409).json({
+        error: `Connect craftmatrix-server on ${backend.name} before pushing a plugin update`,
+      });
+      return;
+    }
+    nodePluginUpdateInFlight.add(backend.id);
+    try {
+      const outcome = await pushPluginSelfUpdate({
+        pluginId: 'craftmatrix-server',
+        defaultFileName: 'craftmatrix-server.jar',
+        jarPath: PREBUILT_NODE_BRIDGE_JAR_PATH,
+        action: 'node.self_update',
+        targetLabel: backend.name,
+        version: latestNodeBridgeVersion,
+        callRpc: (action, payload, timeoutMs) =>
+          nodeBridgeManager.callRpc(backend.id, action, payload, timeoutMs),
+      });
+      const evt = engine.addEvent(
+        'node',
+        outcome.stagedJar ? 'warning' : 'success',
+        `${backend.name}: ${outcome.message}`
+      );
+      broadcast({ type: 'event:new', payload: evt });
+      const latestLog = engine.getLatestLog();
+      if (latestLog) broadcast({ type: 'log:new', payload: latestLog });
+      res.json(outcome);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to update craftmatrix-server plugin',
+      });
+    } finally {
+      nodePluginUpdateInFlight.delete(backend.id);
+    }
   });
 
   app.get('/api/nodes/:id/bridge/plugin/config', requireAuth, (req, res) => {

@@ -594,3 +594,17 @@ export interface SoftwareUpgradeResult {
   restartRequired: boolean;
   message: string;
 }
+
+export interface PluginSelfUpdateResult {
+  ok: boolean;
+  pluginId: 'craftmatrix-proxy' | 'craftmatrix-server';
+  version: string;
+  targetJar: string;
+  backupJar: string | null;
+  stagedJar: string | null;
+  sizeBytes: number;
+  sha256: string;
+  method: 'self_update' | 'file_upload';
+  restartRequired: boolean;
+  message: string;
+}
