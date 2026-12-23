@@ -6,17 +6,6 @@ Self-hosted control plane for managing **Velocity** proxies and **Paper/Spigot/P
 
 **Repository:** [github.com/dustinlbarnett/CraftMatrix](https://github.com/dustinlbarnett/CraftMatrix)
 
-## Features
-
-- **Servers & Companion Plugins** — Connect Velocity via `craftmatrix-proxy` (`/bridge`) and Minecraft servers via `craftmatrix-server` (`/node-bridge`) over outbound WebSockets with per-instance tokens. Minecraft servers connected to velocity are automatically added.
-- **Overview & Telemetry** — Live status, player counts, JVM heap usage, update checks (PaperMC Fill v3 / Hangar v1), and historical latency charts stored in SQLite.
-- **Players** — Live roster with one-click kick and transfer between registered backend servers.
-- **Plugins** — Browse, install, update, toggle, and uninstall PaperMC Hangar plugins for both Velocity and backend servers.
-- **Console** — Live log streaming and remote command execution for Velocity and connected backend servers.
-- **Config Editors** — Edit `velocity.toml` (guided form + raw TOML) and allowlisted backend configs (`server.properties`, `bukkit.yml`, `spigot.yml`, `paper-*.yml`, `purpur.yml`) with automatic `.bak` backups, restore, and reload.
-- **SMTP Email Alerts** — Configurable alerts with cooldowns/batching for server status, bridge status, updates, high latency, plugin changes, console errors, and suspicious player logons.
-- **Auth & Backups** — First-run Setup Wizard, `scrypt` admin auth, and encrypted config backup/restore.
-
 ## Quick Start (Docker Compose)
 
 Requires Docker with the Compose plugin. Pulls the multi-arch (`amd64`/`arm64`) image from GHCR, including the prebuilt `craftmatrix-proxy` and `craftmatrix-server` plugins:
