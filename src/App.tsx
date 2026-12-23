@@ -21,6 +21,8 @@ import { useTheme } from './hooks/useTheme';
 import { SetupWizard } from './components/SetupWizard';
 import { LoginScreen } from './components/LoginScreen';
 import { AddVelocityWizardModal } from './components/AddVelocityWizardModal';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import type { VelocityDetailTab } from './components/VelocityServerDetailPanel';
 import type { MinecraftDetailTab } from './components/MinecraftServerDetailPanel';
 import { APP_VERSION, formatVersionDisplay, isBetaVersion } from './utils/appVersion';
@@ -507,6 +509,7 @@ export default function App() {
         </div>
 
         <div className="p-4 border-t border-slate-200 dark:border-slate-800/80 text-xs text-slate-600 dark:text-slate-400 space-y-2">
+          <PWAInstallButton variant="sidebar" />
           <div className="flex items-center justify-between gap-2">
             <span className="truncate font-mono text-slate-700 dark:text-slate-300">
               {authUsername || 'admin'}
@@ -557,6 +560,7 @@ export default function App() {
                   : `Live · ${(state?.config.probeIntervalMs ?? 5000) / 1000}s`
                 : 'Syncing...'}
             </span>
+            <PWAInstallButton variant="header" />
             <button
               type="button"
               onClick={toggleTheme}
@@ -802,6 +806,7 @@ export default function App() {
         onSaveProxy={updateProxyConfig}
         onRestoreBackup={restoreConfigBackup}
       />
+      <OfflineIndicator />
     </div>
   );
 }

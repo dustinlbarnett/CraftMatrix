@@ -3,6 +3,8 @@ import {
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   FileCode2,
   Link2,
   Plus,
@@ -101,6 +103,7 @@ export function ServerConfigPanel({
   const [saving, setSaving] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [confirmRestore, setConfirmRestore] = useState(false);
+  const [showGuidance, setShowGuidance] = useState(false);
 
   const [loadError, setLoadError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<{
@@ -647,14 +650,30 @@ export function ServerConfigPanel({
 
       {/* Guidance & Restart Notice */}
       {activeSpec && !loadError && (
-        <div className="bg-white dark:bg-[#111724] border border-slate-200 dark:border-slate-800/90 px-4 py-3 text-xs text-slate-600 dark:text-slate-400 space-y-1">
-          <div className="font-medium text-slate-800 dark:text-slate-200">
-            {activeSpec.description}
-          </div>
-          <div>{activeSpec.restartNote}</div>
-          {activeSpec.quickTips.length > 0 && (
-            <div className="text-[11px] text-slate-500 dark:text-slate-400">
-              Tip: {activeSpec.quickTips[0]}
+        <div className="bg-white dark:bg-[#111724] border border-slate-200 dark:border-slate-800/90 text-xs text-slate-600 dark:text-slate-400">
+          <button
+            type="button"
+            aria-expanded={showGuidance}
+            onClick={() => setShowGuidance((v) => !v)}
+            className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-slate-50 dark:hover:bg-slate-800/30 transition-colors cursor-pointer"
+          >
+            <span className="font-semibold text-slate-800 dark:text-slate-200">
+              {activeSpec.description}
+            </span>
+            {showGuidance ? (
+              <ChevronDown className="w-4 h-4 text-slate-400 dark:text-slate-500 shrink-0" />
+            ) : (
+              <ChevronRight className="w-4 h-4 text-slate-400 dark:text-slate-500 shrink-0" />
+            )}
+          </button>
+          {showGuidance && (
+            <div className="px-4 py-3 border-t border-slate-200 dark:border-slate-800/80 space-y-1">
+              <div>{activeSpec.restartNote}</div>
+              {activeSpec.quickTips.length > 0 && (
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Tip: {activeSpec.quickTips[0]}
+                </div>
+              )}
             </div>
           )}
         </div>
