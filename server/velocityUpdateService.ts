@@ -89,7 +89,7 @@ async function fetchLatestBuildId(version: string): Promise<number | null> {
       {
         headers: {
           Accept: 'application/json',
-          'User-Agent': 'CraftMatrix-Dashboard/1.1',
+          'User-Agent': 'CraftMatrix-Dashboard/1.2',
         },
         signal: AbortSignal.timeout(7000),
       }
@@ -113,7 +113,7 @@ export async function checkVelocityVersion(
     const res = await fetch(PAPERMC_VELOCITY_URL, {
       headers: {
         Accept: 'application/json',
-        'User-Agent': 'CraftMatrix-Dashboard/1.1',
+        'User-Agent': 'CraftMatrix-Dashboard/1.2',
       },
       signal: AbortSignal.timeout(8000),
     });

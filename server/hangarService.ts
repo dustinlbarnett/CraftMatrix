@@ -214,7 +214,7 @@ async function fetchSafeArtifact(
   for (let hop = 0; hop <= maxRedirects; hop += 1) {
     const validatedUrl = await validateDownloadUrl(currentUrl, extraAllowedHosts);
     const res = await fetch(validatedUrl, {
-      headers: { 'User-Agent': 'CraftMatrix-Dashboard/1.1' },
+      headers: { 'User-Agent': 'CraftMatrix-Dashboard/1.2' },
       redirect: 'manual',
       signal: AbortSignal.timeout(45_000),
     });
@@ -409,7 +409,7 @@ export async function fetchHangarAvatar(
       const attempt = await fetch(validatedUrl, {
         headers: {
           Accept: 'image/webp,image/png,image/jpeg,image/gif,image/avif,*/*;q=0.5',
-          'User-Agent': 'CraftMatrix-Dashboard/1.1',
+          'User-Agent': 'CraftMatrix-Dashboard/1.2',
         },
         redirect: 'manual',
         signal: AbortSignal.timeout(10_000),
@@ -587,7 +587,7 @@ export async function searchHangarProjects(params: {
     const res = await fetch(cacheKey, {
       headers: {
         Accept: 'application/json',
-        'User-Agent': 'CraftMatrix-Dashboard/1.1',
+        'User-Agent': 'CraftMatrix-Dashboard/1.2',
       },
       signal: AbortSignal.timeout(10000),
     });
@@ -657,7 +657,7 @@ export async function getHangarProjectDetails(
   const res = await fetch(`${HANGAR_API_BASE}/projects/${encodeURIComponent(safeSlug)}`, {
     headers: {
       Accept: 'application/json',
-      'User-Agent': 'CraftMatrix-Dashboard/1.1',
+      'User-Agent': 'CraftMatrix-Dashboard/1.2',
     },
     signal: AbortSignal.timeout(10000),
   });
@@ -734,7 +734,7 @@ export async function getHangarProjectVersions(
     const res = await fetch(url, {
       headers: {
         Accept: 'application/json',
-        'User-Agent': 'CraftMatrix-Dashboard/1.1',
+        'User-Agent': 'CraftMatrix-Dashboard/1.2',
       },
       signal: AbortSignal.timeout(10000),
     });

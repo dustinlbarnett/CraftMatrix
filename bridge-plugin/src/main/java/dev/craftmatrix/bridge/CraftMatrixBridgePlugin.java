@@ -71,7 +71,7 @@ import java.util.regex.Pattern;
 @Plugin(
     id = "craftmatrix-proxy",
     name = "craftmatrix-proxy",
-    version = "1.1",
+    version = "1.2",
     description = "Authenticated proxy companion plugin for CraftMatrix",
     authors = {"CraftMatrix"}
 )
@@ -405,7 +405,7 @@ public class CraftMatrixBridgePlugin {
         return proxy.getPluginManager()
             .getPlugin("craftmatrix-proxy")
             .flatMap(container -> container.getDescription().getVersion())
-            .orElse("1.1");
+            .orElse("1.2");
     }
 
     private JsonArray collectPluginsJson() {
@@ -734,9 +734,17 @@ public class CraftMatrixBridgePlugin {
 
                 case "proxy.shutdown" -> {
                     String reason = params.has("reason") && !params.get("reason").getAsString().isBlank()
-                        ? params.get("reason").getAsString().trim()
+                        ? params.get("reason").getAsString().replaceAll("[\\r\\n\\0]", " ").trim()
                         : "Proxy shutting down via CraftMatrix";
                     sendRpcResult(id, true, "Initiating graceful Velocity shutdown", null);
+                    scheduler.schedule(() -> proxy.shutdown(Component.text(reason)), 250, TimeUnit.MILLISECONDS);
+                }
+
+                case "proxy.restart" -> {
+                    String reason = params.has("reason") && !params.get("reason").getAsString().isBlank()
+                        ? params.get("reason").getAsString().replaceAll("[\\r\\n\\0]", " ").trim()
+                        : "Proxy restarting via CraftMatrix";
+                    sendRpcResult(id, true, "Initiating graceful Velocity shutdown for restart (requires host supervisor/auto-restart script)", null);
                     scheduler.schedule(() -> proxy.shutdown(Component.text(reason)), 250, TimeUnit.MILLISECONDS);
                 }
 

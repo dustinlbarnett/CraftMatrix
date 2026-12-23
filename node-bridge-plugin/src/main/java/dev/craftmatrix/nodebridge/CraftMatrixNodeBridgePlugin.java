@@ -661,12 +661,49 @@ public final class CraftMatrixNodeBridgePlugin extends JavaPlugin implements Lis
 
                 case "server.shutdown" -> {
                     String reason = params.has("reason") && !params.get("reason").getAsString().isBlank()
-                        ? params.get("reason").getAsString().trim()
+                        ? params.get("reason").getAsString().replaceAll("[\\r\\n\\0]", " ").trim()
                         : "Server shutting down via CraftMatrix";
                     sendRpcResult(id, true, "Initiating graceful server shutdown");
                     scheduler.schedule(() -> runOnServerThread(() -> {
                         if (!reason.isBlank()) {
                             Bukkit.broadcastMessage(reason);
+                        }
+                        Bukkit.shutdown();
+                    }), 250, TimeUnit.MILLISECONDS);
+                }
+
+                case "server.restart" -> {
+                    String reason = params.has("reason") && !params.get("reason").getAsString().isBlank()
+                        ? params.get("reason").getAsString().replaceAll("[\\r\\n\\0]", " ").trim()
+                        : "Server restarting via CraftMatrix";
+                    boolean hasSpigotRestart = false;
+                    try {
+                        Object spigot = Bukkit.getServer().getClass().getMethod("spigot").invoke(Bukkit.getServer());
+                        if (spigot != null) {
+                            spigot.getClass().getMethod("restart");
+                            hasSpigotRestart = true;
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                    final boolean useSpigotRestart = hasSpigotRestart;
+                    sendRpcResult(
+                        id,
+                        true,
+                        useSpigotRestart
+                            ? "Initiating server restart (via Spigot/Paper restart script or host supervisor)"
+                            : "Initiating graceful shutdown for restart (Spigot restart API unavailable; requires host supervisor)"
+                    );
+                    scheduler.schedule(() -> runOnServerThread(() -> {
+                        if (!reason.isBlank()) {
+                            Bukkit.broadcastMessage(reason);
+                        }
+                        if (useSpigotRestart) {
+                            try {
+                                Object spigot = Bukkit.getServer().getClass().getMethod("spigot").invoke(Bukkit.getServer());
+                                spigot.getClass().getMethod("restart").invoke(spigot);
+                                return;
+                            } catch (Throwable ignored) {
+                            }
                         }
                         Bukkit.shutdown();
                     }), 250, TimeUnit.MILLISECONDS);

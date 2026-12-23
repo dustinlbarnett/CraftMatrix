@@ -6,7 +6,7 @@ import type {
 } from '../src/types/velocity.ts';
 import { parseCurrentVelocityString } from './velocityUpdateService.ts';
 
-const USER_AGENT = 'CraftMatrix-Dashboard/1.1';
+const USER_AGENT = 'CraftMatrix-Dashboard/1.2';
 const MAX_JAR_BYTES = 250 * 1024 * 1024;
 const ALLOWED_HOSTS = new Set([
   'fill.papermc.io',

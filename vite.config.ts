@@ -15,7 +15,7 @@ function readPackageVersion(): string {
   } catch {
     // Fallback
   }
-  return '1.1';
+  return '1.2';
 }
 
 const pwaManifest = {

@@ -758,6 +758,18 @@ export function useVelocitySocket({ enabled, token, onUnauthorized }: UseVelocit
     [requestJson]
   );
 
+  const restartBackendNode = useCallback(
+    (nodeId: string, reason?: string) =>
+      requestJson<{ ok: boolean; message?: string }>(
+        `/api/nodes/${encodeURIComponent(nodeId)}/restart`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ reason }),
+        }
+      ),
+    [requestJson]
+  );
+
   const sendConsoleCommand = useCallback(
     (command: string) =>
       requestJson('/api/console/command', {
@@ -887,6 +899,15 @@ export function useVelocitySocket({ enabled, token, onUnauthorized }: UseVelocit
   const shutdownProxy = useCallback(
     (reason?: string) =>
       requestJson<{ ok: boolean; message?: string }>('/api/proxy/shutdown', {
+        method: 'POST',
+        body: JSON.stringify({ reason }),
+      }),
+    [requestJson]
+  );
+
+  const restartProxy = useCallback(
+    (reason?: string) =>
+      requestJson<{ ok: boolean; message?: string }>('/api/proxy/restart', {
         method: 'POST',
         body: JSON.stringify({ reason }),
       }),
@@ -1261,6 +1282,7 @@ export function useVelocitySocket({ enabled, token, onUnauthorized }: UseVelocit
     uninstallNodePlugin,
     removeRemoteNodePlugin,
     shutdownBackendNode,
+    restartBackendNode,
     sendConsoleCommand,
     clearConsoleLogs,
     sendNodeConsoleCommand,
@@ -1271,6 +1293,7 @@ export function useVelocitySocket({ enabled, token, onUnauthorized }: UseVelocit
     checkAllUpdates,
     reloadProxy,
     shutdownProxy,
+    restartProxy,
     kickPlayer,
     sendPlayer,
     revealBridgeToken,

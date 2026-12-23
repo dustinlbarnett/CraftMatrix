@@ -134,7 +134,7 @@ export class VelocityBridgeManager {
     latestPluginVersion?: string;
   }): BridgeStatus {
     const connected = this.isConnected();
-    const latestPluginVersion = options.latestPluginVersion || '1.1';
+    const latestPluginVersion = options.latestPluginVersion || '1.2';
     const pluginVersion = connected ? this.pluginVersion : null;
     const outdatedByVersion = isBridgePluginOutdated(pluginVersion, latestPluginVersion, {
       treatMissingAsOutdated: true,

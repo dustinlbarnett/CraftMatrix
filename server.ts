@@ -183,7 +183,7 @@ async function bootstrap() {
   const hasPrebuiltNodeJar = fsSync.existsSync(PREBUILT_NODE_BRIDGE_JAR_PATH);
   const appVersion = readAppVersionFromPackageJson(
     path.resolve(process.cwd(), 'package.json'),
-    '1.1'
+    '1.2'
   );
   const latestBridgePluginVersion = appVersion;
   const latestNodeBridgeVersion = appVersion;
@@ -2861,6 +2861,41 @@ async function bootstrap() {
     }
   });
 
+  app.post('/api/proxy/restart', requireAuth, async (req, res) => {
+    try {
+      const reason =
+        typeof req.body?.reason === 'string'
+          ? req.body.reason.replace(/[\r\n\0]/g, ' ').trim().slice(0, 200)
+          : '';
+      await reconcileStagedPluginsWithBridge(engine.getState().bridge.remotePlugins, {
+        force: true,
+      }).catch(() => undefined);
+      let result = await bridgeManager.callRpc('proxy.restart', { reason });
+      let fallbackMessage: string | null = null;
+      if (!result.ok && String(result.message || '').includes('Unsupported bridge action')) {
+        result = await bridgeManager.callRpc('proxy.shutdown', {
+          reason: reason || 'Proxy restarting via CraftMatrix',
+        });
+        fallbackMessage =
+          'Sent graceful shutdown to Velocity for restart (requires host supervisor/auto-restart script).';
+      }
+      if (!result.ok) {
+        res.status(400).json({ error: result.message || 'Failed to restart Velocity proxy' });
+        return;
+      }
+      const message = fallbackMessage || result.message || 'Sent restart command to Velocity proxy';
+      const evt = engine.addEvent('proxy', 'warning', message);
+      broadcast({ type: 'event:new', payload: evt });
+      const latestLog = engine.getLatestLog();
+      if (latestLog) broadcast({ type: 'log:new', payload: latestLog });
+      res.json({ ok: true, message });
+    } catch (err) {
+      res.status(409).json({
+        error: err instanceof Error ? err.message : 'Failed to restart Velocity proxy',
+      });
+    }
+  });
+
   const UPGRADE_CHUNK_BYTES = 2 * 1024 * 1024;
   let proxyUpgradeInFlight = false;
   const nodeUpgradeInFlight = new Set<string>();
@@ -4900,7 +4935,10 @@ async function bootstrap() {
       res.status(404).json({ error: 'Backend server not found' });
       return;
     }
-    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 200) : '';
+    const reason =
+      typeof req.body?.reason === 'string'
+        ? req.body.reason.replace(/[\r\n\0]/g, ' ').trim().slice(0, 200)
+        : '';
     try {
       const result = await nodeBridgeManager.callRpc(backend.id, 'server.shutdown', { reason });
       if (!result.ok) {
@@ -4921,6 +4959,47 @@ async function bootstrap() {
       const latestLog = engine.getLatestLog();
       if (latestLog) broadcast({ type: 'log:new', payload: latestLog });
       res.json({ ok: true, message: result.message });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'craftmatrix-server is not connected';
+      res.status(400).json({ error: translateNodeConfigRpcError(msg, backend.name) });
+    }
+  });
+
+  app.post('/api/nodes/:id/restart', requireAuth, async (req, res) => {
+    const backend = engine.getBackendById(req.params.id);
+    if (!backend) {
+      res.status(404).json({ error: 'Backend server not found' });
+      return;
+    }
+    const reason =
+      typeof req.body?.reason === 'string'
+        ? req.body.reason.replace(/[\r\n\0]/g, ' ').trim().slice(0, 200)
+        : '';
+    try {
+      let result = await nodeBridgeManager.callRpc(backend.id, 'server.restart', { reason });
+      let fallbackMessage: string | null = null;
+      if (!result.ok && String(result.message || '').includes('Unsupported node bridge action')) {
+        result = await nodeBridgeManager.callRpc(backend.id, 'server.shutdown', {
+          reason: reason || 'Server restarting via CraftMatrix',
+        });
+        fallbackMessage = `Sent graceful shutdown to ${backend.name} for restart (update craftmatrix-server for native Spigot/Paper restart support).`;
+      }
+      if (!result.ok) {
+        res.status(400).json({
+          error: translateNodeConfigRpcError(
+            result.message || 'Server restart failed',
+            backend.name
+          ),
+        });
+        return;
+      }
+      const message =
+        fallbackMessage || result.message || `Initiated restart on ${backend.name} via craftmatrix-server`;
+      const evt = engine.addEvent('node', 'warning', message);
+      broadcast({ type: 'event:new', payload: evt });
+      const latestLog = engine.getLatestLog();
+      if (latestLog) broadcast({ type: 'log:new', payload: latestLog });
+      res.json({ ok: true, message });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'craftmatrix-server is not connected';
       res.status(400).json({ error: translateNodeConfigRpcError(msg, backend.name) });

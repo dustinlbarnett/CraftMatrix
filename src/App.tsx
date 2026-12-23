@@ -163,6 +163,7 @@ export default function App() {
     uninstallNodePlugin,
     removeRemoteNodePlugin,
     shutdownBackendNode,
+    restartBackendNode,
     sendConsoleCommand,
     clearConsoleLogs,
     sendNodeConsoleCommand,
@@ -172,6 +173,7 @@ export default function App() {
     downloadNodeBridgeAsset,
     reloadProxy,
     shutdownProxy,
+    restartProxy,
     kickPlayer,
     sendPlayer,
     revealBridgeToken,
@@ -682,6 +684,7 @@ export default function App() {
                   onSetMonitoringPaused={setMonitoringPaused}
                   onReloadProxy={reloadProxy}
                   onShutdownProxy={shutdownProxy}
+                  onRestartProxy={restartProxy}
                   onRevealBridgeToken={revealBridgeToken}
                   onRotateBridgeToken={rotateBridgeToken}
                   onDownloadBridgeAsset={downloadBridgeAsset}
@@ -706,6 +709,7 @@ export default function App() {
                   onClearNodeLogs={clearNodeConsoleLogs}
                   onLoadOlderLogs={fetchLogHistory}
                   onShutdownNode={shutdownBackendNode}
+                  onRestartNode={restartBackendNode}
                   onCheckProxySoftwareUpdates={fetchProxySoftwareUpdates}
                   onUpgradeProxySoftware={upgradeProxySoftware}
                   onCheckNodeSoftwareUpdates={fetchNodeSoftwareUpdates}

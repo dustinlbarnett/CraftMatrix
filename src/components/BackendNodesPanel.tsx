@@ -82,6 +82,7 @@ interface BackendNodesPanelProps {
   onSetMonitoringPaused: (paused: boolean) => Promise<unknown>;
   onReloadProxy: () => Promise<unknown>;
   onShutdownProxy: (reason?: string) => Promise<unknown>;
+  onRestartProxy: (reason?: string) => Promise<unknown>;
   onRevealBridgeToken: () => Promise<{ token: string; bridgeUrl: string }>;
   onRotateBridgeToken: () => Promise<{
     ok: boolean;
@@ -131,6 +132,7 @@ interface BackendNodesPanelProps {
   onClearNodeLogs: (nodeId: string) => Promise<unknown>;
   onLoadOlderLogs?: (targetId: string, beforeTs?: number) => Promise<LogHistoryQueryResponse>;
   onShutdownNode: (nodeId: string, reason?: string) => Promise<unknown>;
+  onRestartNode: (nodeId: string, reason?: string) => Promise<unknown>;
   onCheckProxySoftwareUpdates: () => Promise<SoftwareUpgradeStatus>;
   onUpgradeProxySoftware: (payload: {
     version: string;
@@ -186,6 +188,7 @@ export function BackendNodesPanel({
   onSetMonitoringPaused,
   onReloadProxy,
   onShutdownProxy,
+  onRestartProxy,
   onRevealBridgeToken,
   onRotateBridgeToken,
   onDownloadBridgeAsset,
@@ -210,6 +213,7 @@ export function BackendNodesPanel({
   onClearNodeLogs,
   onLoadOlderLogs,
   onShutdownNode,
+  onRestartNode,
   onCheckProxySoftwareUpdates,
   onUpgradeProxySoftware,
   onCheckNodeSoftwareUpdates,
@@ -283,6 +287,7 @@ export function BackendNodesPanel({
         onSetMonitoringPaused={onSetMonitoringPaused}
         onReloadProxy={onReloadProxy}
         onShutdownProxy={onShutdownProxy}
+        onRestartProxy={onRestartProxy}
         onRevealBridgeToken={onRevealBridgeToken}
         onRotateBridgeToken={onRotateBridgeToken}
         onDownloadBridgeAsset={onDownloadBridgeAsset}
@@ -340,6 +345,7 @@ export function BackendNodesPanel({
         onClearNodeLogs={onClearNodeLogs}
         onLoadOlderLogs={onLoadOlderLogs}
         onShutdownNode={onShutdownNode}
+        onRestartNode={onRestartNode}
         onCheckSoftwareUpdates={onCheckNodeSoftwareUpdates}
         onUpgradeSoftware={onUpgradeNodeSoftware}
         onUpdateNodeBridgePlugin={onUpdateNodeBridgePlugin}
