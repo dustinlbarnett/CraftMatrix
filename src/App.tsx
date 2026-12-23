@@ -333,14 +333,14 @@ export default function App() {
     return navItems.find((n) => n.id === activeTab)?.label ?? 'Overview';
   })();
 
-  const openVelocityDetail = (tab: VelocityDetailTab = 'bridge') => {
+  const openVelocityDetail = (tab: VelocityDetailTab = 'console') => {
     setSelectedNodeView(null);
     setVelocityDetailTab(tab);
     setActiveTab('nodes');
     setMobileMenuOpen(false);
   };
 
-  const openNodeDetail = (nodeId: string, tab: MinecraftDetailTab = 'bridge') => {
+  const openNodeDetail = (nodeId: string, tab: MinecraftDetailTab = 'console') => {
     setVelocityDetailTab(null);
     setSelectedNodeView({ nodeId, tab });
     setActiveTab('nodes');

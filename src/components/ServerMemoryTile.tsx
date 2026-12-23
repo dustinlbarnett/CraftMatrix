@@ -14,7 +14,7 @@ const RANGE_OPTIONS: Array<{ minutes: number; label: string; titleLabel: string 
   { minutes: 10080, label: '7d', titleLabel: 'Last 7d' },
 ];
 
-function formatMemory(mb: number): string {
+export function formatMemory(mb: number): string {
   if (!Number.isFinite(mb) || mb <= 0) return '0 MB';
   if (mb >= 1024) return `${(mb / 1024).toFixed(2)} GB`;
   return `${Math.round(mb)} MB`;

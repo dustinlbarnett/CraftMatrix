@@ -21,8 +21,8 @@ interface OverviewPanelProps {
   onProbeProxy: () => Promise<unknown>;
   onPingNode: (id: string) => Promise<unknown>;
   onNavigate: (tab: 'nodes' | 'players' | 'plugins' | 'settings') => void;
-  onOpenVelocityDetail: (tab?: 'bridge' | 'toml') => void;
-  onOpenNodeDetail: (nodeId: string, tab?: 'bridge' | 'config') => void;
+  onOpenVelocityDetail: (tab?: 'console' | 'bridge' | 'toml') => void;
+  onOpenNodeDetail: (nodeId: string, tab?: 'console' | 'bridge' | 'config') => void;
   onOpenAddVelocityWizard: () => void;
   onOpenAddMinecraftServer: () => void;
   onRevealBridgeToken: () => Promise<{ token: string; bridgeUrl: string }>;
@@ -480,7 +480,7 @@ export function OverviewPanel({
                 <td className="py-3.5 px-5 w-[260px] min-w-[260px] max-w-[260px]">
                   <button
                     type="button"
-                    onClick={() => onOpenVelocityDetail('bridge')}
+                    onClick={() => onOpenVelocityDetail('console')}
                     className="w-full text-left cursor-pointer hover:text-emerald-700 dark:hover:text-emerald-300 transition-colors group"
                   >
                     <TruncatedText
@@ -566,7 +566,7 @@ export function OverviewPanel({
                   <td className="py-3.5 px-5 w-[260px] min-w-[260px] max-w-[260px]">
                     <button
                       type="button"
-                      onClick={() => onOpenNodeDetail(node.id, 'bridge')}
+                      onClick={() => onOpenNodeDetail(node.id, 'console')}
                       className="w-full text-left cursor-pointer transition-colors group"
                     >
                       <TruncatedText

@@ -666,7 +666,7 @@ export function BackendNodesPanel({
                     <td className="py-3.5 px-5 w-[250px] min-w-[250px] max-w-[250px]">
                       <button
                         type="button"
-                        onClick={() => onSetVelocityDetailTab('bridge')}
+                        onClick={() => onSetVelocityDetailTab('console')}
                         className="group w-full text-left cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
                       >
                         <div className="flex items-center gap-1 font-medium text-slate-900 dark:text-slate-100 group-hover:text-emerald-700 dark:group-hover:text-emerald-300 transition-colors">
@@ -790,7 +790,7 @@ export function BackendNodesPanel({
                         <button
                           type="button"
                           onClick={() =>
-                            onSetSelectedNodeView({ nodeId: node.id, tab: 'bridge' })
+                            onSetSelectedNodeView({ nodeId: node.id, tab: 'console' })
                           }
                           className="group w-full text-left cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
                         >

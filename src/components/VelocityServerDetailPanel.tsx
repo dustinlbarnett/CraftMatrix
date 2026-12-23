@@ -38,7 +38,7 @@ import type {
 } from '../types/velocity';
 import { VelocityTomlPanel } from './VelocityTomlPanel';
 import { ServerLatencyTile } from './ServerLatencyTile';
-import { ServerMemoryTile } from './ServerMemoryTile';
+import { ServerMemoryTile, formatMemory } from './ServerMemoryTile';
 import { FileManagerPanel } from './FileManagerPanel';
 import { TerminalPanel } from './TerminalPanel';
 
@@ -438,6 +438,27 @@ export function VelocityServerDetailPanel({
                   ? `${metrics.avgLatencyMs.toFixed(1)} ms`
                   : 'Latency —'}
               </span>
+              <span aria-hidden="true">·</span>
+              {(() => {
+                const mem = bridge.connected ? bridge.memory : null;
+                if (!mem) return <span>RAM —</span>;
+                const pct =
+                  mem.maxMb > 0 ? Math.min(100, (mem.usedMb / mem.maxMb) * 100) : null;
+                const colorClass =
+                  pct !== null && pct >= 90
+                    ? 'text-rose-600 dark:text-rose-400'
+                    : pct !== null && pct >= 75
+                    ? 'text-amber-600 dark:text-amber-400'
+                    : '';
+                return (
+                  <span className={colorClass}>
+                    RAM {formatMemory(mem.usedMb)}
+                    {mem.maxMb > 0
+                      ? ` / ${formatMemory(mem.maxMb)} (${Math.round(pct!)}%)`
+                      : ''}
+                  </span>
+                );
+              })()}
               {status === 'online' && uptimeSeconds > 0 && (
                 <>
                   <span aria-hidden="true">·</span>

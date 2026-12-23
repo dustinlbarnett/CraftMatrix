@@ -31,7 +31,7 @@ import type {
 } from '../types/velocity';
 import { ServerConfigPanel } from './ServerConfigPanel';
 import { ServerLatencyTile } from './ServerLatencyTile';
-import { ServerMemoryTile } from './ServerMemoryTile';
+import { ServerMemoryTile, formatMemory } from './ServerMemoryTile';
 import { FileManagerPanel } from './FileManagerPanel';
 import { TerminalPanel } from './TerminalPanel';
 
@@ -307,6 +307,27 @@ export function MinecraftServerDetailPanel({
               </span>
               <span aria-hidden="true">·</span>
               <span>{node.status === 'offline' ? 'Latency —' : `${node.latencyMs.toFixed(1)} ms`}</span>
+              <span aria-hidden="true">·</span>
+              {(() => {
+                const mem = node.nodeBridge?.connected ? node.nodeBridge.memory : null;
+                if (!mem) return <span>RAM —</span>;
+                const pct =
+                  mem.maxMb > 0 ? Math.min(100, (mem.usedMb / mem.maxMb) * 100) : null;
+                const colorClass =
+                  pct !== null && pct >= 90
+                    ? 'text-rose-600 dark:text-rose-400'
+                    : pct !== null && pct >= 75
+                    ? 'text-amber-600 dark:text-amber-400'
+                    : '';
+                return (
+                  <span className={colorClass}>
+                    RAM {formatMemory(mem.usedMb)}
+                    {mem.maxMb > 0
+                      ? ` / ${formatMemory(mem.maxMb)} (${Math.round(pct!)}%)`
+                      : ''}
+                  </span>
+                );
+              })()}
               {node.version && (
                 <>
                   <span aria-hidden="true">·</span>
