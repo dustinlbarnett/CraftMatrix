@@ -71,7 +71,7 @@ import java.util.regex.Pattern;
 @Plugin(
     id = "craftmatrix-proxy",
     name = "craftmatrix-proxy",
-    version = "1.2.1",
+    version = "1.2.2",
     description = "Authenticated proxy companion plugin for CraftMatrix",
     authors = {"CraftMatrix"}
 )
@@ -405,7 +405,7 @@ public class CraftMatrixBridgePlugin {
         return proxy.getPluginManager()
             .getPlugin("craftmatrix-proxy")
             .flatMap(container -> container.getDescription().getVersion())
-            .orElse("1.2.1");
+            .orElse("1.2.2");
     }
 
     private JsonArray collectPluginsJson() {

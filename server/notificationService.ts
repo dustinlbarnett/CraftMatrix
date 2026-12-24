@@ -554,7 +554,7 @@ export class NotificationService {
 
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
-        'User-Agent': 'CraftMatrix-Webhook/1.2.1',
+        'User-Agent': 'CraftMatrix-Webhook/1.2.2',
       };
 
       if (endpoint.format === 'json' && endpoint.secret) {

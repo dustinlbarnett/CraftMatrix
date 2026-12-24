@@ -203,7 +203,7 @@ async function bootstrap() {
   const hasPrebuiltNodeJar = fsSync.existsSync(PREBUILT_NODE_BRIDGE_JAR_PATH);
   const appVersion = readAppVersionFromPackageJson(
     path.resolve(process.cwd(), 'package.json'),
-    '1.2.1'
+    '1.2.2'
   );
   const latestBridgePluginVersion = appVersion;
   const latestNodeBridgeVersion = appVersion;
@@ -1101,8 +1101,9 @@ async function bootstrap() {
     return false;
   };
 
-  // Rate-limited recursive scheduler pushing real TCP SLP telemetry deltas;
-  // pauses automatically when no authenticated dashboard clients are connected.
+  // Rate-limited recursive scheduler collecting real TCP SLP telemetry, SQLite history,
+  // and alert checks continuously in the background (even with no dashboard tabs open)
+  // unless explicitly paused by an operator.
   let lastPruneAt = Date.now();
   const telemetryScheduler = new RateLimitedTelemetryScheduler({
     intervalMs: engine.getProbeIntervalMs(),
@@ -1184,7 +1185,7 @@ async function bootstrap() {
     },
   });
 
-  telemetryScheduler.start({ paused: true });
+  telemetryScheduler.start({ paused: !engine.isConfigured() || engine.getStatus() === 'paused' });
 
   const runBackgroundUpdateChecks = () => {
     const velocityPromise = engine.isProxyConfigured()
@@ -1385,9 +1386,6 @@ async function bootstrap() {
         clearTimeout(ws.authTimer);
         ws.authTimer = null;
       }
-      if (!hasAuthenticatedClients(ws)) {
-        telemetryScheduler.pause();
-      }
     });
   });
 
@@ -1409,9 +1407,6 @@ async function bootstrap() {
         if (sock.readyState === WebSocket.OPEN) {
           sock.ping();
         }
-      }
-      if (!hasAuthenticatedClients()) {
-        telemetryScheduler.pause();
       }
       scheduleHeartbeat();
     }, 30_000);
@@ -1654,7 +1649,7 @@ async function bootstrap() {
     broadcastAll(messages);
     if (paused) {
       telemetryScheduler.pause();
-    } else if (hasAuthenticatedClients()) {
+    } else if (engine.isConfigured()) {
       await telemetryScheduler.resume(true);
     }
     res.json({ ok: true, state: engine.getState() });
@@ -1711,7 +1706,7 @@ async function bootstrap() {
       });
 
       broadcastAll(messages);
-      if (hasAuthenticatedClients()) {
+      if (engine.getStatus() !== 'paused') {
         await telemetryScheduler.resume(targetChanged);
       } else if (targetChanged) {
         await telemetryScheduler.triggerNow({ allowTargetSwitchBurst: true });
@@ -1781,7 +1776,7 @@ async function bootstrap() {
 
       broadcastAll(messages);
       if (normalized.proxy || normalized.backends.length > 0) {
-        if (hasAuthenticatedClients()) {
+        if (engine.getStatus() !== 'paused') {
           await telemetryScheduler.resume(true);
         } else {
           await telemetryScheduler.triggerNow({ allowTargetSwitchBurst: true });
@@ -3618,6 +3613,10 @@ async function bootstrap() {
         (await updatePersistedProxyAndBackends({
           backends: engine.getPersistedSnapshot().backends,
         })) ?? persistedConfig;
+
+      if (engine.isConfigured() && engine.getStatus() !== 'paused') {
+        void telemetryScheduler.resume(false);
+      }
 
       const savedBackend = persistedConfig?.backends.find((b) => b.id === node.id);
       const initialStatus = nodeBridgeManager.getStatusSnapshot(
