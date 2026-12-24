@@ -53,7 +53,7 @@ const USERNAME_PATTERNS: RegExp[] = [
   /player\s+([a-zA-Z0-9_]{2,20})\s+(?:tried|attempted|lost connection|was kicked|logged in)/i,
 ];
 
-interface AlertEmailPayload {
+export interface AlertEmailPayload {
   category: EmailAlertCategory | 'test';
   targetId: string;
   targetLabel?: string;
@@ -269,6 +269,8 @@ export class EmailAlertService {
   private getConfig: () => PersistedEmailAlertConfig;
   private statsDb: StatsDatabase;
   private resolveTargetLabel: (targetId: string) => string;
+  private onAlert?: (payload: AlertEmailPayload) => void;
+  private hasExternalChannel?: (category: EmailAlertCategory) => boolean;
 
   private lastSentAt = new Map<string, number>();
   private activeIncidents = new Set<string>();
@@ -297,11 +299,15 @@ export class EmailAlertService {
     getConfig: () => PersistedEmailAlertConfig;
     statsDb: StatsDatabase;
     resolveTargetLabel?: (targetId: string) => string;
+    onAlert?: (payload: AlertEmailPayload) => void;
+    hasExternalChannel?: (category: EmailAlertCategory) => boolean;
   }) {
     this.getConfig = options.getConfig;
     this.statsDb = options.statsDb;
     this.resolveTargetLabel =
       options.resolveTargetLabel ?? ((id) => (id === '__proxy__' ? 'Velocity Proxy' : id));
+    this.onAlert = options.onAlert;
+    this.hasExternalChannel = options.hasExternalChannel;
   }
 
   private getEffectiveConfig(): PersistedEmailAlertConfig {
@@ -331,6 +337,24 @@ export class EmailAlertService {
     payload: AlertEmailPayload
   ): void {
     if (this.disposed) return;
+
+    // Fan out to Push & Webhook channels independently of SMTP status
+    if (payload.category !== 'test' && this.onAlert) {
+      try {
+        this.onAlert(payload);
+      } catch (err) {
+        console.error('External alert fan-out error:', sanitizeSmtpErrorMessage(err));
+      }
+    }
+
+    const canSendEmail =
+      configSnapshot.enabled &&
+      (payload.category === 'test' || Boolean(configSnapshot.categories[payload.category])) &&
+      (!payload.isRecovery || configSnapshot.sendRecoveryEmails) &&
+      validateSmtpConfigForSend(configSnapshot) === null;
+
+    if (!canSendEmail) return;
+
     this.sendQueue = this.sendQueue
       .then(async () => {
         if (this.disposed) return;
@@ -414,9 +438,12 @@ export class EmailAlertService {
 
   private canDispatch(category: EmailAlertCategory): PersistedEmailAlertConfig | null {
     const cfg = this.getEffectiveConfig();
-    if (!cfg.enabled) return null;
-    if (!cfg.categories[category]) return null;
-    if (validateSmtpConfigForSend(cfg) !== null) return null;
+    const emailReady =
+      cfg.enabled &&
+      Boolean(cfg.categories[category]) &&
+      validateSmtpConfigForSend(cfg) === null;
+    const externalReady = Boolean(this.hasExternalChannel?.(category));
+    if (!emailReady && !externalReady) return null;
     return cfg;
   }
 
@@ -511,7 +538,7 @@ export class EmailAlertService {
       });
     } else if (this.activeIncidents.has(key)) {
       this.activeIncidents.delete(key);
-      if (!cfg || !cfg.sendRecoveryEmails) return;
+      if (!cfg) return;
       this.markSent(key, now);
       this.enqueueDelivery(cfg, {
         category: 'server_status',
@@ -580,7 +607,7 @@ export class EmailAlertService {
       if (latencyMs <= recoveryFloor && this.activeIncidents.has(key)) {
         this.activeIncidents.delete(key);
         const enabledCfg = this.canDispatch('high_latency');
-        if (!enabledCfg || !enabledCfg.sendRecoveryEmails) return;
+        if (!enabledCfg) return;
         this.markSent(key, Date.now());
         this.enqueueDelivery(enabledCfg, {
           category: 'high_latency',
@@ -644,7 +671,7 @@ export class EmailAlertService {
       });
     } else if (this.activeIncidents.has(key)) {
       this.activeIncidents.delete(key);
-      if (!cfg || !cfg.sendRecoveryEmails) return;
+      if (!cfg) return;
       this.markSent(key, now);
       this.enqueueDelivery(cfg, {
         category: 'bridge_status',
@@ -824,7 +851,7 @@ export class EmailAlertService {
 
   private analyzeLogForSuspiciousLogon(entry: ConsoleLogRecordInput, message: string): void {
     const cfg = this.getEffectiveConfig();
-    if (!cfg.enabled || !cfg.categories.suspicious_logons) return;
+    if (!this.canDispatch('suspicious_logons')) return;
 
     const now = Number.isFinite(entry.timestamp) ? entry.timestamp : Date.now();
     const targetId = entry.targetId || '__proxy__';

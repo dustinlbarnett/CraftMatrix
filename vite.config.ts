@@ -61,9 +61,10 @@ export default defineConfig(() => {
       VitePWA({
         registerType: 'autoUpdate',
         injectRegister: null,
-        includeAssets: ['apple-touch-icon.png', 'icon.svg', 'icon-maskable.svg'],
+        includeAssets: ['apple-touch-icon.png', 'icon.svg', 'icon-maskable.svg', 'sw-push.js'],
         manifest: pwaManifest,
         workbox: {
+          importScripts: ['/sw-push.js'],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           navigateFallbackDenylist: [/^\/api\//, /^\/bridge/, /^\/node-bridge/, /^\/ws/],
         },

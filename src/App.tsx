@@ -200,6 +200,20 @@ export default function App() {
     sendTestEmailAlert,
     fetchEmailAlertHistory,
     clearEmailAlertHistory,
+    fetchPushAlertsConfig,
+    updatePushAlertsConfig,
+    subscribePushDevice,
+    renamePushDevice,
+    removePushDevice,
+    sendTestPushDevice,
+    fetchWebhookAlertsConfig,
+    updateWebhookAlertsConfig,
+    createWebhookEndpoint,
+    updateWebhookEndpoint,
+    deleteWebhookEndpoint,
+    sendTestWebhook,
+    fetchNotificationHistory,
+    clearNotificationHistory,
     fetchProxySoftwareUpdates,
     upgradeProxySoftware,
     fetchNodeSoftwareUpdates,
@@ -794,6 +808,20 @@ export default function App() {
                   onSendTestEmailAlert={sendTestEmailAlert}
                   onFetchEmailAlertHistory={fetchEmailAlertHistory}
                   onClearEmailAlertHistory={clearEmailAlertHistory}
+                  onFetchPushAlertsConfig={fetchPushAlertsConfig}
+                  onUpdatePushAlertsConfig={updatePushAlertsConfig}
+                  onSubscribePushDevice={subscribePushDevice}
+                  onRenamePushDevice={renamePushDevice}
+                  onRemovePushDevice={removePushDevice}
+                  onSendTestPushDevice={sendTestPushDevice}
+                  onFetchWebhookAlertsConfig={fetchWebhookAlertsConfig}
+                  onUpdateWebhookAlertsConfig={updateWebhookAlertsConfig}
+                  onCreateWebhookEndpoint={createWebhookEndpoint}
+                  onUpdateWebhookEndpoint={updateWebhookEndpoint}
+                  onDeleteWebhookEndpoint={deleteWebhookEndpoint}
+                  onSendTestWebhook={sendTestWebhook}
+                  onFetchNotificationHistory={fetchNotificationHistory}
+                  onClearNotificationHistory={clearNotificationHistory}
                 />
               ) : (
                 <TerminalPanel

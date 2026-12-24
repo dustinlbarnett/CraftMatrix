@@ -3,6 +3,7 @@ import type {
   BackendServer,
   BackendsDelta,
   BridgeStatus,
+  ChannelTestResult,
   ConfigBackupPayload,
   ConnectedPlayer,
   EmailAlertConfig,
@@ -16,12 +17,18 @@ import type {
   LogStorageStats,
   MemoryHistoryQueryResponse,
   NodeBridgeStatus,
+  NotificationHistoryEntry,
   OfficialSoftwareProject,
   PendingPluginRemoval,
   PlayersDelta,
   PluginSelfUpdateResult,
   PluginsDelta,
   ProxyConfig,
+  PushAlertsConfig,
+  PushAlertsUpdatePayload,
+  WebhookAlertsConfig,
+  WebhookAlertsUpdatePayload,
+  WebhookEndpointUpsertPayload,
   ServerConfigFilesResponse,
   ServerConfigSaveResult,
   ServerConfigState,
@@ -1189,6 +1196,142 @@ export function useVelocitySocket({ enabled, token, onUnauthorized }: UseVelocit
     [requestJson]
   );
 
+  const fetchPushAlertsConfig = useCallback(
+    () => requestJson<{ config: PushAlertsConfig }>('/api/alerts/push/config'),
+    [requestJson]
+  );
+
+  const updatePushAlertsConfig = useCallback(
+    (payload: PushAlertsUpdatePayload) =>
+      requestJson<{ ok: boolean; config: PushAlertsConfig }>('/api/alerts/push/config', {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }),
+    [requestJson]
+  );
+
+  const subscribePushDevice = useCallback(
+    (payload: { deviceName: string; subscription: PushSubscriptionJSON }) =>
+      requestJson<{ ok: boolean; deviceId: string; config: PushAlertsConfig }>(
+        '/api/alerts/push/subscribe',
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }
+      ),
+    [requestJson]
+  );
+
+  const renamePushDevice = useCallback(
+    (deviceId: string, deviceName: string) =>
+      requestJson<{ ok: boolean; config: PushAlertsConfig }>(
+        `/api/alerts/push/devices/${encodeURIComponent(deviceId)}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ deviceName }),
+        }
+      ),
+    [requestJson]
+  );
+
+  const removePushDevice = useCallback(
+    (deviceId: string) =>
+      requestJson<{ ok: boolean; config: PushAlertsConfig }>(
+        `/api/alerts/push/devices/${encodeURIComponent(deviceId)}`,
+        {
+          method: 'DELETE',
+        }
+      ),
+    [requestJson]
+  );
+
+  const sendTestPushDevice = useCallback(
+    (deviceId: string) =>
+      requestJson<ChannelTestResult & { config?: PushAlertsConfig }>(
+        `/api/alerts/push/devices/${encodeURIComponent(deviceId)}/test`,
+        {
+          method: 'POST',
+        }
+      ),
+    [requestJson]
+  );
+
+  const fetchWebhookAlertsConfig = useCallback(
+    () => requestJson<{ config: WebhookAlertsConfig }>('/api/alerts/webhooks/config'),
+    [requestJson]
+  );
+
+  const updateWebhookAlertsConfig = useCallback(
+    (payload: WebhookAlertsUpdatePayload) =>
+      requestJson<{ ok: boolean; config: WebhookAlertsConfig }>('/api/alerts/webhooks/config', {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }),
+    [requestJson]
+  );
+
+  const createWebhookEndpointApi = useCallback(
+    (payload: WebhookEndpointUpsertPayload) =>
+      requestJson<{ ok: boolean; endpointId: string; config: WebhookAlertsConfig }>(
+        '/api/alerts/webhooks/endpoints',
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }
+      ),
+    [requestJson]
+  );
+
+  const updateWebhookEndpointApi = useCallback(
+    (endpointId: string, payload: WebhookEndpointUpsertPayload) =>
+      requestJson<{ ok: boolean; config: WebhookAlertsConfig }>(
+        `/api/alerts/webhooks/endpoints/${encodeURIComponent(endpointId)}`,
+        {
+          method: 'PUT',
+          body: JSON.stringify(payload),
+        }
+      ),
+    [requestJson]
+  );
+
+  const deleteWebhookEndpointApi = useCallback(
+    (endpointId: string) =>
+      requestJson<{ ok: boolean; config: WebhookAlertsConfig }>(
+        `/api/alerts/webhooks/endpoints/${encodeURIComponent(endpointId)}`,
+        {
+          method: 'DELETE',
+        }
+      ),
+    [requestJson]
+  );
+
+  const sendTestWebhookApi = useCallback(
+    (endpointId: string) =>
+      requestJson<ChannelTestResult & { config?: WebhookAlertsConfig }>(
+        `/api/alerts/webhooks/endpoints/${encodeURIComponent(endpointId)}/test`,
+        {
+          method: 'POST',
+        }
+      ),
+    [requestJson]
+  );
+
+  const fetchNotificationHistory = useCallback(
+    (limit = 200) =>
+      requestJson<{ entries: NotificationHistoryEntry[] }>(
+        `/api/alerts/notifications/history?limit=${encodeURIComponent(String(limit))}`
+      ),
+    [requestJson]
+  );
+
+  const clearNotificationHistory = useCallback(
+    () =>
+      requestJson<{ ok: boolean; deleted: number }>('/api/alerts/notifications/history', {
+        method: 'DELETE',
+      }),
+    [requestJson]
+  );
+
   const fetchProxySoftwareUpdates = useCallback(
     () => requestJson<SoftwareUpgradeStatus>('/api/proxy/software/updates'),
     [requestJson]
@@ -1320,6 +1463,20 @@ export function useVelocitySocket({ enabled, token, onUnauthorized }: UseVelocit
     sendTestEmailAlert,
     fetchEmailAlertHistory,
     clearEmailAlertHistory,
+    fetchPushAlertsConfig,
+    updatePushAlertsConfig,
+    subscribePushDevice,
+    renamePushDevice,
+    removePushDevice,
+    sendTestPushDevice,
+    fetchWebhookAlertsConfig,
+    updateWebhookAlertsConfig,
+    createWebhookEndpoint: createWebhookEndpointApi,
+    updateWebhookEndpoint: updateWebhookEndpointApi,
+    deleteWebhookEndpoint: deleteWebhookEndpointApi,
+    sendTestWebhook: sendTestWebhookApi,
+    fetchNotificationHistory,
+    clearNotificationHistory,
     fetchProxySoftwareUpdates,
     upgradeProxySoftware,
     fetchNodeSoftwareUpdates,

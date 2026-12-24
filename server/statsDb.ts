@@ -10,6 +10,8 @@ import type {
   LogStorageConfig,
   LogStorageStats,
   MemoryPoint,
+  NotificationChannel,
+  NotificationHistoryEntry,
   SqliteStorageStats,
 } from '../src/types/velocity.ts';
 
@@ -48,6 +50,18 @@ export interface EmailAlertHistoryInput {
   targetId: string;
   subject: string;
   recipients: string[];
+  status: 'sent' | 'failed';
+  isRecovery: boolean;
+  errorMessage?: string | null;
+}
+
+export interface NotificationHistoryInput {
+  timestamp: number;
+  channel: NotificationChannel;
+  category: EmailAlertCategory | 'test';
+  targetId: string;
+  targetName: string;
+  subject: string;
   status: 'sent' | 'failed';
   isRecovery: boolean;
   errorMessage?: string | null;
@@ -123,6 +137,10 @@ export class StatsDatabase {
   private listEmailHistoryStmt: StatementSync | null = null;
   private pruneEmailHistoryStmt: StatementSync | null = null;
   private clearEmailHistoryStmt: StatementSync | null = null;
+  private insertNotificationHistoryStmt: StatementSync | null = null;
+  private listNotificationHistoryStmt: StatementSync | null = null;
+  private pruneNotificationHistoryStmt: StatementSync | null = null;
+  private clearNotificationHistoryStmt: StatementSync | null = null;
 
   public init(): void {
     if (this.db) return;
@@ -193,6 +211,22 @@ export class StatsDatabase {
 
       CREATE INDEX IF NOT EXISTS idx_email_history_ts
         ON email_alert_history (timestamp DESC);
+
+      CREATE TABLE IF NOT EXISTS notification_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        timestamp INTEGER NOT NULL,
+        channel TEXT NOT NULL,
+        category TEXT NOT NULL,
+        target_id TEXT NOT NULL,
+        target_name TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        status TEXT NOT NULL,
+        is_recovery INTEGER NOT NULL DEFAULT 0,
+        error_message TEXT
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_notification_history_ts
+        ON notification_history (timestamp DESC);
     `);
 
     this.insertLatencyStmt = db.prepare(
@@ -356,6 +390,23 @@ export class StatsDatabase {
        )`
     );
     this.clearEmailHistoryStmt = db.prepare(`DELETE FROM email_alert_history`);
+    this.insertNotificationHistoryStmt = db.prepare(
+      `INSERT INTO notification_history (timestamp, channel, category, target_id, target_name, subject, status, is_recovery, error_message)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    this.listNotificationHistoryStmt = db.prepare(
+      `SELECT id, timestamp, channel, category, target_id, target_name, subject, status, is_recovery, error_message
+       FROM notification_history
+       ORDER BY timestamp DESC, id DESC
+       LIMIT ?`
+    );
+    this.pruneNotificationHistoryStmt = db.prepare(
+      `DELETE FROM notification_history
+       WHERE id NOT IN (
+         SELECT id FROM notification_history ORDER BY timestamp DESC, id DESC LIMIT ?
+       )`
+    );
+    this.clearNotificationHistoryStmt = db.prepare(`DELETE FROM notification_history`);
 
     this.db = db;
   }
@@ -981,6 +1032,85 @@ export class StatsDatabase {
     return Number(this.clearEmailHistoryStmt?.run().changes ?? 0);
   }
 
+  public recordNotificationHistory(
+    input: NotificationHistoryInput,
+    maxEntries = 200
+  ): NotificationHistoryEntry {
+    this.ensureDb();
+    const timestamp = Math.trunc(input.timestamp);
+    const channel: NotificationChannel = input.channel === 'push' ? 'push' : 'webhook';
+    const category = input.category;
+    const targetId = input.targetId.slice(0, 128);
+    const targetName = input.targetName.slice(0, 80);
+    const subject = input.subject.slice(0, 240);
+    const status: 'sent' | 'failed' = input.status === 'sent' ? 'sent' : 'failed';
+    const isRecovery = Boolean(input.isRecovery);
+    const errorMessage = input.errorMessage ? String(input.errorMessage).slice(0, 500) : null;
+
+    const info = this.insertNotificationHistoryStmt?.run(
+      timestamp,
+      channel,
+      category,
+      targetId,
+      targetName,
+      subject,
+      status,
+      isRecovery ? 1 : 0,
+      errorMessage
+    );
+
+    const safeMax = Math.min(Math.max(Math.trunc(maxEntries), 20), 2000);
+    this.pruneNotificationHistoryStmt?.run(safeMax);
+
+    return {
+      id: Number(info?.lastInsertRowid ?? 0),
+      timestamp,
+      channel,
+      category,
+      targetId,
+      targetName,
+      subject,
+      status,
+      isRecovery,
+      errorMessage,
+    };
+  }
+
+  public getNotificationHistory(limit = 200): NotificationHistoryEntry[] {
+    this.ensureDb();
+    const safeLimit = Math.min(Math.max(Math.trunc(limit), 1), 500);
+    const rows = (this.listNotificationHistoryStmt?.all(safeLimit) ?? []) as Array<{
+      id: number;
+      timestamp: number;
+      channel: NotificationChannel;
+      category: EmailAlertCategory | 'test';
+      target_id: string;
+      target_name: string;
+      subject: string;
+      status: 'sent' | 'failed';
+      is_recovery: number;
+      error_message: string | null;
+    }>;
+
+    return rows.map((row) => ({
+      id: Number(row.id),
+      timestamp: Number(row.timestamp),
+      channel: row.channel === 'push' ? 'push' : 'webhook',
+      category: row.category,
+      targetId: String(row.target_id),
+      targetName: String(row.target_name),
+      subject: String(row.subject),
+      status: row.status === 'sent' ? 'sent' : 'failed',
+      isRecovery: Number(row.is_recovery) === 1,
+      errorMessage: row.error_message ? String(row.error_message) : null,
+    }));
+  }
+
+  public clearNotificationHistory(): number {
+    this.ensureDb();
+    return Number(this.clearNotificationHistoryStmt?.run().changes ?? 0);
+  }
+
   private readDbSizeBytes(): number {
     let dbSizeBytes = 0;
     try {
@@ -1079,6 +1209,10 @@ export class StatsDatabase {
       this.listEmailHistoryStmt = null;
       this.pruneEmailHistoryStmt = null;
       this.clearEmailHistoryStmt = null;
+      this.insertNotificationHistoryStmt = null;
+      this.listNotificationHistoryStmt = null;
+      this.pruneNotificationHistoryStmt = null;
+      this.clearNotificationHistoryStmt = null;
     }
   }
 }

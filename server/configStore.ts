@@ -8,6 +8,13 @@ import type {
   EmailAlertUpdatePayload,
   EmailSmtpSecurity,
   LogRetentionMode,
+  PushAlertsConfig,
+  PushAlertsUpdatePayload,
+  PushSubscriptionPublic,
+  WebhookAlertsConfig,
+  WebhookAlertsUpdatePayload,
+  WebhookEndpointPublic,
+  WebhookFormat,
 } from '../src/types/velocity.ts';
 
 export interface PersistedBackendConfig {
@@ -73,6 +80,47 @@ export interface PersistedEmailAlertConfig {
   categories: EmailAlertCategories;
 }
 
+export interface PersistedPushSubscription {
+  id: string;
+  deviceName: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  userAgent: string;
+  createdAt: number;
+  lastSentAt: number | null;
+  lastError: string | null;
+}
+
+export interface PersistedPushAlertsConfig {
+  enabled: boolean;
+  vapidPublicKey: string;
+  vapidPrivateKey: string;
+  vapidSubject: string;
+  sendRecovery: boolean;
+  categories: EmailAlertCategories;
+  subscriptions: PersistedPushSubscription[];
+}
+
+export interface PersistedWebhookEndpoint {
+  id: string;
+  name: string;
+  url: string;
+  format: WebhookFormat;
+  enabled: boolean;
+  secret: string;
+  createdAt: number;
+  lastSentAt: number | null;
+  lastError: string | null;
+}
+
+export interface PersistedWebhookAlertsConfig {
+  enabled: boolean;
+  sendRecovery: boolean;
+  categories: EmailAlertCategories;
+  endpoints: PersistedWebhookEndpoint[];
+}
+
 export interface PersistedAppConfig {
   auth: PersistedAuthConfig;
   proxy: PersistedProxyConfig | null;
@@ -81,6 +129,8 @@ export interface PersistedAppConfig {
   telemetryStorage?: PersistedTelemetryStorageConfig;
   logStorage?: PersistedLogStorageConfig;
   emailAlerts?: PersistedEmailAlertConfig;
+  pushAlerts?: PersistedPushAlertsConfig;
+  webhookAlerts?: PersistedWebhookAlertsConfig;
   updatedAt: number;
 }
 
@@ -125,6 +175,23 @@ export const DEFAULT_EMAIL_ALERT_CONFIG: PersistedEmailAlertConfig = {
   suspiciousLogonWindowMinutes: 2,
   suspiciousWatchedUsernames: [],
   categories: { ...DEFAULT_EMAIL_ALERT_CATEGORIES },
+};
+
+export const DEFAULT_PUSH_ALERTS_CONFIG: PersistedPushAlertsConfig = {
+  enabled: false,
+  vapidPublicKey: '',
+  vapidPrivateKey: '',
+  vapidSubject: 'mailto:alerts@craftmatrix.local',
+  sendRecovery: true,
+  categories: { ...DEFAULT_EMAIL_ALERT_CATEGORIES },
+  subscriptions: [],
+};
+
+export const DEFAULT_WEBHOOK_ALERTS_CONFIG: PersistedWebhookAlertsConfig = {
+  enabled: false,
+  sendRecovery: true,
+  categories: { ...DEFAULT_EMAIL_ALERT_CATEGORIES },
+  endpoints: [],
 };
 
 export function generateBridgeToken(): string {
@@ -228,8 +295,16 @@ export async function loadAppConfig(): Promise<PersistedAppConfig | null> {
       telemetryStorage: normalizeTelemetryStorage(parsed.telemetryStorage),
       logStorage: normalizeLogStorage(parsed.logStorage),
       emailAlerts: normalizeEmailAlertConfig(parsed.emailAlerts),
+      pushAlerts: normalizePushAlertsConfig(parsed.pushAlerts),
+      webhookAlerts: normalizeWebhookAlertsConfig(parsed.webhookAlerts),
     };
-    if (!parsed.telemetryStorage || !parsed.logStorage || !parsed.emailAlerts) {
+    if (
+      !parsed.telemetryStorage ||
+      !parsed.logStorage ||
+      !parsed.emailAlerts ||
+      !parsed.pushAlerts ||
+      !parsed.webhookAlerts
+    ) {
       mutated = true;
     }
     if (!normalized.bridge?.token) {
@@ -487,6 +562,181 @@ export function mergeEmailAlertConfig(
   });
 }
 
+function normalizeCategories(raw?: Partial<EmailAlertCategories> | null): EmailAlertCategories {
+  const src = raw ?? {};
+  return {
+    server_status:
+      typeof src.server_status === 'boolean'
+        ? src.server_status
+        : DEFAULT_EMAIL_ALERT_CATEGORIES.server_status,
+    bridge_status:
+      typeof src.bridge_status === 'boolean'
+        ? src.bridge_status
+        : DEFAULT_EMAIL_ALERT_CATEGORIES.bridge_status,
+    updates_available:
+      typeof src.updates_available === 'boolean'
+        ? src.updates_available
+        : DEFAULT_EMAIL_ALERT_CATEGORIES.updates_available,
+    high_latency:
+      typeof src.high_latency === 'boolean'
+        ? src.high_latency
+        : DEFAULT_EMAIL_ALERT_CATEGORIES.high_latency,
+    plugin_changes:
+      typeof src.plugin_changes === 'boolean'
+        ? src.plugin_changes
+        : DEFAULT_EMAIL_ALERT_CATEGORIES.plugin_changes,
+    console_errors:
+      typeof src.console_errors === 'boolean'
+        ? src.console_errors
+        : DEFAULT_EMAIL_ALERT_CATEGORIES.console_errors,
+    suspicious_logons:
+      typeof src.suspicious_logons === 'boolean'
+        ? src.suspicious_logons
+        : DEFAULT_EMAIL_ALERT_CATEGORIES.suspicious_logons,
+  };
+}
+
+function extractUrlHost(rawUrl: string): string {
+  try {
+    return new URL(rawUrl).hostname;
+  } catch {
+    return 'unknown';
+  }
+}
+
+export function maskWebhookUrl(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    const segments = parsed.pathname.split('/').filter(Boolean);
+    if (segments.length === 0) return `${parsed.protocol}//${parsed.host}`;
+    if (segments.length === 1) return `${parsed.protocol}//${parsed.host}/${segments[0].slice(0, 8)}...`;
+    const last = segments[segments.length - 1];
+    const maskedLast = last.length > 6 ? `${last.slice(0, 3)}••••${last.slice(-3)}` : '••••';
+    return `${parsed.protocol}//${parsed.host}/${segments.slice(0, -1).join('/')}/${maskedLast}`;
+  } catch {
+    return 'Invalid URL';
+  }
+}
+
+export function normalizePushAlertsConfig(
+  raw?: Partial<PersistedPushAlertsConfig> | null
+): PersistedPushAlertsConfig {
+  const subs = Array.isArray(raw?.subscriptions)
+    ? raw.subscriptions
+        .filter(
+          (s): s is PersistedPushSubscription =>
+            Boolean(s) &&
+            typeof s.id === 'string' &&
+            typeof s.endpoint === 'string' &&
+            typeof s.p256dh === 'string' &&
+            typeof s.auth === 'string'
+        )
+        .slice(0, 50)
+        .map((s) => ({
+          id: s.id.slice(0, 64),
+          deviceName: stripHeaderControls(String(s.deviceName || 'Device')).slice(0, 64) || 'Device',
+          endpoint: String(s.endpoint).slice(0, 2048),
+          p256dh: String(s.p256dh).slice(0, 512),
+          auth: String(s.auth).slice(0, 256),
+          userAgent: stripHeaderControls(String(s.userAgent || '')).slice(0, 200),
+          createdAt: Number.isFinite(Number(s.createdAt)) ? Math.trunc(Number(s.createdAt)) : Date.now(),
+          lastSentAt: Number.isFinite(Number(s.lastSentAt)) && Number(s.lastSentAt) > 0 ? Math.trunc(Number(s.lastSentAt)) : null,
+          lastError: s.lastError ? String(s.lastError).slice(0, 300) : null,
+        }))
+    : [];
+
+  const subjectRaw = stripHeaderControls(String(raw?.vapidSubject ?? DEFAULT_PUSH_ALERTS_CONFIG.vapidSubject)).slice(0, 200);
+  const vapidSubject =
+    subjectRaw.startsWith('mailto:') || subjectRaw.startsWith('https://')
+      ? subjectRaw
+      : DEFAULT_PUSH_ALERTS_CONFIG.vapidSubject;
+
+  return {
+    enabled: Boolean(raw?.enabled),
+    vapidPublicKey: typeof raw?.vapidPublicKey === 'string' ? raw.vapidPublicKey.trim().slice(0, 512) : '',
+    vapidPrivateKey: typeof raw?.vapidPrivateKey === 'string' ? raw.vapidPrivateKey.trim().slice(0, 512) : '',
+    vapidSubject,
+    sendRecovery: typeof raw?.sendRecovery === 'boolean' ? raw.sendRecovery : true,
+    categories: normalizeCategories(raw?.categories),
+    subscriptions: subs,
+  };
+}
+
+export function toPublicPushAlertsConfig(config: PersistedPushAlertsConfig): PushAlertsConfig {
+  const normalized = normalizePushAlertsConfig(config);
+  const devices: PushSubscriptionPublic[] = normalized.subscriptions.map((s) => ({
+    id: s.id,
+    deviceName: s.deviceName,
+    endpointHost: extractUrlHost(s.endpoint),
+    userAgent: s.userAgent,
+    createdAt: s.createdAt,
+    lastSentAt: s.lastSentAt,
+    lastError: s.lastError,
+  }));
+  return {
+    enabled: normalized.enabled,
+    hasVapidKeys: Boolean(normalized.vapidPublicKey && normalized.vapidPrivateKey),
+    vapidPublicKey: normalized.vapidPublicKey,
+    vapidSubject: normalized.vapidSubject,
+    sendRecovery: normalized.sendRecovery,
+    categories: normalized.categories,
+    devices,
+  };
+}
+
+export function normalizeWebhookAlertsConfig(
+  raw?: Partial<PersistedWebhookAlertsConfig> | null
+): PersistedWebhookAlertsConfig {
+  const endpoints = Array.isArray(raw?.endpoints)
+    ? raw.endpoints
+        .filter(
+          (e): e is PersistedWebhookEndpoint =>
+            Boolean(e) && typeof e.id === 'string' && typeof e.url === 'string'
+        )
+        .slice(0, 25)
+        .map((e) => ({
+          id: e.id.slice(0, 64),
+          name: stripHeaderControls(String(e.name || 'Webhook')).slice(0, 64) || 'Webhook',
+          url: String(e.url).trim().slice(0, 2048),
+          format: (e.format === 'discord' ? 'discord' : 'json') as WebhookFormat,
+          enabled: typeof e.enabled === 'boolean' ? e.enabled : true,
+          secret: typeof e.secret === 'string' ? e.secret.slice(0, 256) : '',
+          createdAt: Number.isFinite(Number(e.createdAt)) ? Math.trunc(Number(e.createdAt)) : Date.now(),
+          lastSentAt: Number.isFinite(Number(e.lastSentAt)) && Number(e.lastSentAt) > 0 ? Math.trunc(Number(e.lastSentAt)) : null,
+          lastError: e.lastError ? String(e.lastError).slice(0, 300) : null,
+        }))
+    : [];
+
+  return {
+    enabled: Boolean(raw?.enabled),
+    sendRecovery: typeof raw?.sendRecovery === 'boolean' ? raw.sendRecovery : true,
+    categories: normalizeCategories(raw?.categories),
+    endpoints,
+  };
+}
+
+export function toPublicWebhookAlertsConfig(config: PersistedWebhookAlertsConfig): WebhookAlertsConfig {
+  const normalized = normalizeWebhookAlertsConfig(config);
+  const endpoints: WebhookEndpointPublic[] = normalized.endpoints.map((e) => ({
+    id: e.id,
+    name: e.name,
+    urlHost: extractUrlHost(e.url),
+    urlMasked: maskWebhookUrl(e.url),
+    format: e.format,
+    enabled: e.enabled,
+    hasSecret: e.secret.length > 0,
+    createdAt: e.createdAt,
+    lastSentAt: e.lastSentAt,
+    lastError: e.lastError,
+  }));
+  return {
+    enabled: normalized.enabled,
+    sendRecovery: normalized.sendRecovery,
+    categories: normalized.categories,
+    endpoints,
+  };
+}
+
 function ensureBackendTokens(
   backends: PersistedBackendConfig[],
   previousBackends: PersistedBackendConfig[] = []
@@ -519,6 +769,8 @@ export function createInitialConfig(config: PersistedAppConfig): Promise<Persist
       telemetryStorage: normalizeTelemetryStorage(config.telemetryStorage),
       logStorage: normalizeLogStorage(config.logStorage),
       emailAlerts: normalizeEmailAlertConfig(config.emailAlerts),
+      pushAlerts: normalizePushAlertsConfig(config.pushAlerts),
+      webhookAlerts: normalizeWebhookAlertsConfig(config.webhookAlerts),
       bridge: config.bridge?.token
         ? config.bridge
         : {
@@ -584,6 +836,291 @@ export function updateEmailAlertConfig(
     const next: PersistedAppConfig = {
       ...existing,
       emailAlerts: nextEmailAlerts,
+      updatedAt: Date.now(),
+    };
+    await writeAtomicConfig(next);
+    return next;
+  });
+}
+
+export function updatePushAlertsConfig(
+  patch: PushAlertsUpdatePayload & { vapidPublicKey?: string; vapidPrivateKey?: string }
+): Promise<PersistedAppConfig | null> {
+  return serializeWrite(async () => {
+    const existing = await loadAppConfig();
+    if (!existing) return null;
+    const current = normalizePushAlertsConfig(existing.pushAlerts);
+    const nextPush = normalizePushAlertsConfig({
+      ...current,
+      ...patch,
+      vapidPublicKey: patch.vapidPublicKey ?? current.vapidPublicKey,
+      vapidPrivateKey: patch.vapidPrivateKey ?? current.vapidPrivateKey,
+      categories: patch.categories
+        ? { ...current.categories, ...patch.categories }
+        : current.categories,
+    });
+    const next: PersistedAppConfig = {
+      ...existing,
+      pushAlerts: nextPush,
+      updatedAt: Date.now(),
+    };
+    await writeAtomicConfig(next);
+    return next;
+  });
+}
+
+export function upsertPushSubscription(
+  sub: Omit<PersistedPushSubscription, 'id' | 'createdAt' | 'lastSentAt' | 'lastError'>
+): Promise<{ config: PersistedAppConfig; subscription: PersistedPushSubscription } | null> {
+  return serializeWrite(async () => {
+    const existing = await loadAppConfig();
+    if (!existing) return null;
+    const current = normalizePushAlertsConfig(existing.pushAlerts);
+    const now = Date.now();
+    const existingIdx = current.subscriptions.findIndex((s) => s.endpoint === sub.endpoint);
+    let saved: PersistedPushSubscription;
+    let nextSubs: PersistedPushSubscription[];
+
+    if (existingIdx >= 0) {
+      const prev = current.subscriptions[existingIdx];
+      saved = {
+        ...prev,
+        deviceName: stripHeaderControls(sub.deviceName).slice(0, 64) || prev.deviceName,
+        p256dh: sub.p256dh,
+        auth: sub.auth,
+        userAgent: stripHeaderControls(sub.userAgent).slice(0, 200),
+        lastError: null,
+      };
+      nextSubs = [...current.subscriptions];
+      nextSubs[existingIdx] = saved;
+    } else {
+      saved = {
+        id: `push_${crypto.randomBytes(8).toString('hex')}`,
+        deviceName: stripHeaderControls(sub.deviceName).slice(0, 64) || 'Device',
+        endpoint: sub.endpoint,
+        p256dh: sub.p256dh,
+        auth: sub.auth,
+        userAgent: stripHeaderControls(sub.userAgent).slice(0, 200),
+        createdAt: now,
+        lastSentAt: null,
+        lastError: null,
+      };
+      nextSubs = [...current.subscriptions.slice(-49), saved];
+    }
+
+    const next: PersistedAppConfig = {
+      ...existing,
+      pushAlerts: {
+        ...current,
+        subscriptions: nextSubs,
+      },
+      updatedAt: now,
+    };
+    await writeAtomicConfig(next);
+    return { config: next, subscription: saved };
+  });
+}
+
+export function renamePushSubscription(
+  id: string,
+  deviceName: string
+): Promise<PersistedAppConfig | null> {
+  return serializeWrite(async () => {
+    const existing = await loadAppConfig();
+    if (!existing) return null;
+    const current = normalizePushAlertsConfig(existing.pushAlerts);
+    const idx = current.subscriptions.findIndex((s) => s.id === id);
+    if (idx === -1) return null;
+    const nextSubs = [...current.subscriptions];
+    nextSubs[idx] = {
+      ...nextSubs[idx],
+      deviceName: stripHeaderControls(deviceName).slice(0, 64) || nextSubs[idx].deviceName,
+    };
+    const next: PersistedAppConfig = {
+      ...existing,
+      pushAlerts: {
+        ...current,
+        subscriptions: nextSubs,
+      },
+      updatedAt: Date.now(),
+    };
+    await writeAtomicConfig(next);
+    return next;
+  });
+}
+
+export function removePushSubscription(id: string): Promise<PersistedAppConfig | null> {
+  return serializeWrite(async () => {
+    const existing = await loadAppConfig();
+    if (!existing) return null;
+    const current = normalizePushAlertsConfig(existing.pushAlerts);
+    const nextSubs = current.subscriptions.filter((s) => s.id !== id);
+    if (nextSubs.length === current.subscriptions.length) return null;
+    const next: PersistedAppConfig = {
+      ...existing,
+      pushAlerts: {
+        ...current,
+        subscriptions: nextSubs,
+      },
+      updatedAt: Date.now(),
+    };
+    await writeAtomicConfig(next);
+    return next;
+  });
+}
+
+export function updatePushSubscriptionStatus(
+  id: string,
+  patch: { lastSentAt?: number | null; lastError?: string | null }
+): Promise<PersistedAppConfig | null> {
+  return serializeWrite(async () => {
+    const existing = await loadAppConfig();
+    if (!existing) return null;
+    const current = normalizePushAlertsConfig(existing.pushAlerts);
+    const idx = current.subscriptions.findIndex((s) => s.id === id);
+    if (idx === -1) return null;
+    const nextSubs = [...current.subscriptions];
+    nextSubs[idx] = {
+      ...nextSubs[idx],
+      ...(patch.lastSentAt !== undefined ? { lastSentAt: patch.lastSentAt } : {}),
+      ...(patch.lastError !== undefined ? { lastError: patch.lastError ? patch.lastError.slice(0, 300) : null } : {}),
+    };
+    const next: PersistedAppConfig = {
+      ...existing,
+      pushAlerts: {
+        ...current,
+        subscriptions: nextSubs,
+      },
+      updatedAt: Date.now(),
+    };
+    await writeAtomicConfig(next);
+    return next;
+  });
+}
+
+export function updateWebhookAlertsConfig(
+  patch: WebhookAlertsUpdatePayload
+): Promise<PersistedAppConfig | null> {
+  return serializeWrite(async () => {
+    const existing = await loadAppConfig();
+    if (!existing) return null;
+    const current = normalizeWebhookAlertsConfig(existing.webhookAlerts);
+    const nextWebhook = normalizeWebhookAlertsConfig({
+      ...current,
+      ...patch,
+      categories: patch.categories
+        ? { ...current.categories, ...patch.categories }
+        : current.categories,
+    });
+    const next: PersistedAppConfig = {
+      ...existing,
+      webhookAlerts: nextWebhook,
+      updatedAt: Date.now(),
+    };
+    await writeAtomicConfig(next);
+    return next;
+  });
+}
+
+export function createWebhookEndpoint(input: {
+  name: string;
+  url: string;
+  format: WebhookFormat;
+  enabled: boolean;
+  secret?: string;
+}): Promise<{ config: PersistedAppConfig; endpoint: PersistedWebhookEndpoint } | null> {
+  return serializeWrite(async () => {
+    const existing = await loadAppConfig();
+    if (!existing) return null;
+    const current = normalizeWebhookAlertsConfig(existing.webhookAlerts);
+    const now = Date.now();
+    const endpoint: PersistedWebhookEndpoint = {
+      id: `wh_${crypto.randomBytes(8).toString('hex')}`,
+      name: stripHeaderControls(input.name).slice(0, 64) || 'Webhook',
+      url: input.url.trim().slice(0, 2048),
+      format: input.format === 'discord' ? 'discord' : 'json',
+      enabled: Boolean(input.enabled),
+      secret: typeof input.secret === 'string' ? input.secret.slice(0, 256) : '',
+      createdAt: now,
+      lastSentAt: null,
+      lastError: null,
+    };
+    const next: PersistedAppConfig = {
+      ...existing,
+      webhookAlerts: {
+        ...current,
+        endpoints: [...current.endpoints.slice(-24), endpoint],
+      },
+      updatedAt: now,
+    };
+    await writeAtomicConfig(next);
+    return { config: next, endpoint };
+  });
+}
+
+export function updateWebhookEndpoint(
+  id: string,
+  patch: {
+    name?: string;
+    url?: string;
+    format?: WebhookFormat;
+    enabled?: boolean;
+    secret?: string;
+    clearSecret?: boolean;
+    lastSentAt?: number | null;
+    lastError?: string | null;
+  }
+): Promise<{ config: PersistedAppConfig; endpoint: PersistedWebhookEndpoint } | null> {
+  return serializeWrite(async () => {
+    const existing = await loadAppConfig();
+    if (!existing) return null;
+    const current = normalizeWebhookAlertsConfig(existing.webhookAlerts);
+    const idx = current.endpoints.findIndex((e) => e.id === id);
+    if (idx === -1) return null;
+    const prev = current.endpoints[idx];
+    const nextSecret = patch.clearSecret
+      ? ''
+      : typeof patch.secret === 'string' && patch.secret.length > 0
+      ? patch.secret.slice(0, 256)
+      : prev.secret;
+    const updated: PersistedWebhookEndpoint = {
+      ...prev,
+      name: patch.name !== undefined ? stripHeaderControls(patch.name).slice(0, 64) || prev.name : prev.name,
+      url: patch.url !== undefined ? patch.url.trim().slice(0, 2048) : prev.url,
+      format: patch.format !== undefined ? (patch.format === 'discord' ? 'discord' : 'json') : prev.format,
+      enabled: patch.enabled !== undefined ? Boolean(patch.enabled) : prev.enabled,
+      secret: nextSecret,
+      ...(patch.lastSentAt !== undefined ? { lastSentAt: patch.lastSentAt } : {}),
+      ...(patch.lastError !== undefined ? { lastError: patch.lastError ? patch.lastError.slice(0, 300) : null } : {}),
+    };
+    const nextEndpoints = [...current.endpoints];
+    nextEndpoints[idx] = updated;
+    const next: PersistedAppConfig = {
+      ...existing,
+      webhookAlerts: {
+        ...current,
+        endpoints: nextEndpoints,
+      },
+      updatedAt: Date.now(),
+    };
+    await writeAtomicConfig(next);
+    return { config: next, endpoint: updated };
+  });
+}
+
+export function deleteWebhookEndpoint(id: string): Promise<PersistedAppConfig | null> {
+  return serializeWrite(async () => {
+    const existing = await loadAppConfig();
+    if (!existing) return null;
+    const current = normalizeWebhookAlertsConfig(existing.webhookAlerts);
+    const nextEndpoints = current.endpoints.filter((e) => e.id !== id);
+    if (nextEndpoints.length === current.endpoints.length) return null;
+    const next: PersistedAppConfig = {
+      ...existing,
+      webhookAlerts: {
+        ...current,
+        endpoints: nextEndpoints,
+      },
       updatedAt: Date.now(),
     };
     await writeAtomicConfig(next);

@@ -52,25 +52,39 @@ import { RateLimitedTelemetryScheduler } from './server/telemetryScheduler.ts';
 import {
   buildConfigBackup,
   createInitialConfig,
+  createWebhookEndpoint,
   DEFAULT_EMAIL_ALERT_CONFIG,
   DEFAULT_LOG_STORAGE,
+  DEFAULT_PUSH_ALERTS_CONFIG,
   DEFAULT_TELEMETRY_STORAGE,
+  DEFAULT_WEBHOOK_ALERTS_CONFIG,
+  deleteWebhookEndpoint,
   isValidEmailAddress,
   loadAppConfig,
   maskBridgeToken,
   normalizeEmailAlertConfig,
   normalizeLogStorage,
+  normalizePushAlertsConfig,
   normalizeRecipientList,
   normalizeTelemetryStorage,
+  normalizeWebhookAlertsConfig,
   type PersistedAppConfig,
+  removePushSubscription,
+  renamePushSubscription,
   rotateBridgeToken,
   rotateNodeBridgeToken,
   SetupAlreadyCompletedError,
   toPublicEmailAlertConfig,
+  toPublicPushAlertsConfig,
+  toPublicWebhookAlertsConfig,
   updateEmailAlertConfig,
   updateLogStorageConfig,
   updatePersistedProxyAndBackends,
+  updatePushAlertsConfig,
   updateTelemetryStorageConfig,
+  updateWebhookAlertsConfig,
+  updateWebhookEndpoint,
+  upsertPushSubscription,
   validateAndNormalizeBackup,
 } from './server/configStore.ts';
 import { type ConsoleLogRecordInput, StatsDatabase } from './server/statsDb.ts';
@@ -78,6 +92,12 @@ import {
   EMAIL_HISTORY_MAX_ENTRIES,
   EmailAlertService,
 } from './server/emailAlertService.ts';
+import {
+  NOTIFICATION_HISTORY_MAX_ENTRIES,
+  NotificationService,
+  validatePushEndpointUrl,
+  validateWebhookUrl,
+} from './server/notificationService.ts';
 import { VelocityBridgeManager } from './server/bridgeManager.ts';
 import { BackendNodeBridgeManager } from './server/nodeBridgeManager.ts';
 import {
@@ -349,6 +369,15 @@ async function bootstrap() {
     }
   }
 
+  const notificationService = new NotificationService({
+    getPushConfig: () => persistedConfig?.pushAlerts ?? DEFAULT_PUSH_ALERTS_CONFIG,
+    getWebhookConfig: () => persistedConfig?.webhookAlerts ?? DEFAULT_WEBHOOK_ALERTS_CONFIG,
+    statsDb,
+    onConfigUpdated: (nextConfig) => {
+      persistedConfig = nextConfig;
+    },
+  });
+
   const emailAlertService = new EmailAlertService({
     getConfig: () => persistedConfig?.emailAlerts ?? DEFAULT_EMAIL_ALERT_CONFIG,
     statsDb,
@@ -357,6 +386,8 @@ async function bootstrap() {
       const backend = engine.getBackendById(targetId);
       return backend ? backend.name : targetId;
     },
+    onAlert: (payload) => notificationService.enqueueAlert(payload),
+    hasExternalChannel: (category) => notificationService.hasAnyChannelForCategory(category),
   });
 
   const handleEngineLog = (entry: ConsoleLogRecordInput) => {
@@ -2333,6 +2364,405 @@ async function bootstrap() {
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Failed to clear email delivery history',
+      });
+    }
+  });
+
+  // ---- Web Push Notification Routes (iPhone Home Screen PWA & browsers) ----
+
+  app.get('/api/alerts/push/config', requireAuth, async (_req, res) => {
+    try {
+      const cfg = await notificationService.ensureVapidKeys();
+      res.json({
+        config: toPublicPushAlertsConfig(cfg),
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to load push notification settings',
+      });
+    }
+  });
+
+  app.put('/api/alerts/push/config', requireAuth, async (req, res) => {
+    try {
+      const body = (req.body || {}) as {
+        enabled?: boolean;
+        vapidSubject?: string;
+        sendRecovery?: boolean;
+        categories?: Record<string, boolean>;
+      };
+      if (body.vapidSubject !== undefined) {
+        const subject = String(body.vapidSubject).trim();
+        if (subject && !subject.startsWith('mailto:') && !subject.startsWith('https://')) {
+          res.status(400).json({
+            error: 'Contact subject must start with mailto: or https://.',
+          });
+          return;
+        }
+      }
+
+      await notificationService.ensureVapidKeys();
+      const nextPersisted = await updatePushAlertsConfig({
+        ...(typeof body.enabled === 'boolean' ? { enabled: body.enabled } : {}),
+        ...(typeof body.sendRecovery === 'boolean' ? { sendRecovery: body.sendRecovery } : {}),
+        ...(body.vapidSubject !== undefined ? { vapidSubject: String(body.vapidSubject) } : {}),
+        ...(body.categories && typeof body.categories === 'object'
+          ? { categories: body.categories }
+          : {}),
+      });
+      if (!nextPersisted) {
+        res.status(409).json({ error: 'Initial setup has not been completed yet.' });
+        return;
+      }
+      persistedConfig = nextPersisted;
+      const saved = normalizePushAlertsConfig(nextPersisted.pushAlerts);
+      res.json({
+        ok: true,
+        config: toPublicPushAlertsConfig(saved),
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to update push notification settings',
+      });
+    }
+  });
+
+  app.post('/api/alerts/push/subscribe', requireAuth, async (req, res) => {
+    try {
+      const body = (req.body || {}) as {
+        deviceName?: string;
+        subscription?: {
+          endpoint?: string;
+          keys?: {
+            p256dh?: string;
+            auth?: string;
+          };
+        };
+      };
+      const sub = body.subscription;
+      const endpoint = typeof sub?.endpoint === 'string' ? sub.endpoint.trim() : '';
+      const p256dh = typeof sub?.keys?.p256dh === 'string' ? sub.keys.p256dh.trim() : '';
+      const authKey = typeof sub?.keys?.auth === 'string' ? sub.keys.auth.trim() : '';
+
+      if (!endpoint || !p256dh || !authKey) {
+        res.status(400).json({ error: 'Invalid browser push subscription payload.' });
+        return;
+      }
+
+      await validatePushEndpointUrl(endpoint);
+      await notificationService.ensureVapidKeys();
+
+      const deviceName =
+        typeof body.deviceName === 'string' && body.deviceName.trim()
+          ? body.deviceName.trim().slice(0, 64)
+          : 'My Device';
+      const userAgent = String(req.headers['user-agent'] || '').slice(0, 200);
+
+      const saved = await upsertPushSubscription({
+        deviceName,
+        endpoint,
+        p256dh,
+        auth: authKey,
+        userAgent,
+      });
+      if (!saved) {
+        res.status(409).json({ error: 'Initial setup has not been completed yet.' });
+        return;
+      }
+      persistedConfig = saved.config;
+      const nextCfg = normalizePushAlertsConfig(saved.config.pushAlerts);
+
+      const evt = engine.addEvent(
+        'proxy',
+        'info',
+        `Subscribed push notification device "${saved.subscription.deviceName}"`
+      );
+      broadcast({ type: 'event:new', payload: evt });
+      const latestLog = engine.getLatestLog();
+      if (latestLog) broadcast({ type: 'log:new', payload: latestLog });
+
+      res.json({
+        ok: true,
+        deviceId: saved.subscription.id,
+        config: toPublicPushAlertsConfig(nextCfg),
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to subscribe device for push notifications',
+      });
+    }
+  });
+
+  app.patch('/api/alerts/push/devices/:id', requireAuth, async (req, res) => {
+    try {
+      const id = String(req.params.id || '').trim();
+      const deviceName = String((req.body as { deviceName?: string })?.deviceName || '').trim();
+      if (!deviceName) {
+        res.status(400).json({ error: 'Device name is required.' });
+        return;
+      }
+      const nextPersisted = await renamePushSubscription(id, deviceName);
+      if (!nextPersisted) {
+        res.status(404).json({ error: 'Subscribed device not found.' });
+        return;
+      }
+      persistedConfig = nextPersisted;
+      res.json({
+        ok: true,
+        config: toPublicPushAlertsConfig(normalizePushAlertsConfig(nextPersisted.pushAlerts)),
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to rename push device',
+      });
+    }
+  });
+
+  app.delete('/api/alerts/push/devices/:id', requireAuth, async (req, res) => {
+    try {
+      const id = String(req.params.id || '').trim();
+      const nextPersisted = await removePushSubscription(id);
+      if (!nextPersisted) {
+        res.status(404).json({ error: 'Subscribed device not found.' });
+        return;
+      }
+      persistedConfig = nextPersisted;
+      res.json({
+        ok: true,
+        config: toPublicPushAlertsConfig(normalizePushAlertsConfig(nextPersisted.pushAlerts)),
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to remove push device',
+      });
+    }
+  });
+
+  app.post('/api/alerts/push/devices/:id/test', requireAuth, async (req, res) => {
+    try {
+      const id = String(req.params.id || '').trim();
+      const result = await notificationService.sendTestPushToDevice(id);
+      res.status(result.ok ? 200 : 400).json({
+        ...result,
+        config: toPublicPushAlertsConfig(
+          normalizePushAlertsConfig(persistedConfig?.pushAlerts)
+        ),
+      });
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        message: err instanceof Error ? err.message : 'Failed to send test push notification',
+      });
+    }
+  });
+
+  // ---- Webhook Alert Routes (Discord & Generic JSON) ----
+
+  app.get('/api/alerts/webhooks/config', requireAuth, (_req, res) => {
+    const cfg = persistedConfig?.webhookAlerts ?? DEFAULT_WEBHOOK_ALERTS_CONFIG;
+    res.json({
+      config: toPublicWebhookAlertsConfig(cfg),
+    });
+  });
+
+  app.put('/api/alerts/webhooks/config', requireAuth, async (req, res) => {
+    try {
+      const body = (req.body || {}) as {
+        enabled?: boolean;
+        sendRecovery?: boolean;
+        categories?: Record<string, boolean>;
+      };
+      const nextPersisted = await updateWebhookAlertsConfig({
+        ...(typeof body.enabled === 'boolean' ? { enabled: body.enabled } : {}),
+        ...(typeof body.sendRecovery === 'boolean' ? { sendRecovery: body.sendRecovery } : {}),
+        ...(body.categories && typeof body.categories === 'object'
+          ? { categories: body.categories }
+          : {}),
+      });
+      if (!nextPersisted) {
+        res.status(409).json({ error: 'Initial setup has not been completed yet.' });
+        return;
+      }
+      persistedConfig = nextPersisted;
+      const saved = normalizeWebhookAlertsConfig(nextPersisted.webhookAlerts);
+      res.json({
+        ok: true,
+        config: toPublicWebhookAlertsConfig(saved),
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to update webhook settings',
+      });
+    }
+  });
+
+  app.post('/api/alerts/webhooks/endpoints', requireAuth, async (req, res) => {
+    try {
+      const body = (req.body || {}) as {
+        name?: string;
+        url?: string;
+        format?: 'discord' | 'json';
+        enabled?: boolean;
+        secret?: string;
+      };
+      const name = String(body.name || '').trim();
+      const rawUrl = String(body.url || '').trim();
+      const format: 'discord' | 'json' = body.format === 'discord' ? 'discord' : 'json';
+      if (!name) {
+        res.status(400).json({ error: 'Webhook name is required.' });
+        return;
+      }
+      if (!rawUrl) {
+        res.status(400).json({ error: 'Webhook URL is required.' });
+        return;
+      }
+      const validated = await validateWebhookUrl(rawUrl, format);
+
+      const created = await createWebhookEndpoint({
+        name,
+        url: validated.toString(),
+        format,
+        enabled: body.enabled !== false,
+        secret: format === 'json' && typeof body.secret === 'string' ? body.secret : '',
+      });
+      if (!created) {
+        res.status(409).json({ error: 'Initial setup has not been completed yet.' });
+        return;
+      }
+      persistedConfig = created.config;
+      const saved = normalizeWebhookAlertsConfig(created.config.webhookAlerts);
+      res.status(201).json({
+        ok: true,
+        endpointId: created.endpoint.id,
+        config: toPublicWebhookAlertsConfig(saved),
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to create webhook endpoint',
+      });
+    }
+  });
+
+  app.put('/api/alerts/webhooks/endpoints/:id', requireAuth, async (req, res) => {
+    try {
+      const id = String(req.params.id || '').trim();
+      const body = (req.body || {}) as {
+        name?: string;
+        url?: string;
+        format?: 'discord' | 'json';
+        enabled?: boolean;
+        secret?: string;
+        clearSecret?: boolean;
+      };
+      const current = normalizeWebhookAlertsConfig(persistedConfig?.webhookAlerts);
+      const existing = current.endpoints.find((e) => e.id === id);
+      if (!existing) {
+        res.status(404).json({ error: 'Webhook endpoint not found.' });
+        return;
+      }
+
+      const nextFormat: 'discord' | 'json' =
+        body.format === 'discord' ? 'discord' : body.format === 'json' ? 'json' : existing.format;
+      let nextUrl: string | undefined;
+      if (body.url !== undefined && body.url.trim() !== '') {
+        const validated = await validateWebhookUrl(body.url.trim(), nextFormat);
+        nextUrl = validated.toString();
+      } else if (body.format !== undefined && body.format !== existing.format) {
+        await validateWebhookUrl(existing.url, nextFormat);
+      }
+
+      const updated = await updateWebhookEndpoint(id, {
+        ...(body.name !== undefined ? { name: String(body.name) } : {}),
+        ...(nextUrl !== undefined ? { url: nextUrl } : {}),
+        ...(body.format !== undefined ? { format: nextFormat } : {}),
+        ...(typeof body.enabled === 'boolean' ? { enabled: body.enabled } : {}),
+        ...(nextFormat === 'discord'
+          ? { clearSecret: true }
+          : body.clearSecret
+          ? { clearSecret: true }
+          : typeof body.secret === 'string' && body.secret.length > 0
+          ? { secret: body.secret }
+          : {}),
+      });
+      if (!updated) {
+        res.status(404).json({ error: 'Webhook endpoint not found.' });
+        return;
+      }
+      persistedConfig = updated.config;
+      res.json({
+        ok: true,
+        config: toPublicWebhookAlertsConfig(normalizeWebhookAlertsConfig(updated.config.webhookAlerts)),
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to update webhook endpoint',
+      });
+    }
+  });
+
+  app.delete('/api/alerts/webhooks/endpoints/:id', requireAuth, async (req, res) => {
+    try {
+      const id = String(req.params.id || '').trim();
+      const nextPersisted = await deleteWebhookEndpoint(id);
+      if (!nextPersisted) {
+        res.status(404).json({ error: 'Webhook endpoint not found.' });
+        return;
+      }
+      persistedConfig = nextPersisted;
+      res.json({
+        ok: true,
+        config: toPublicWebhookAlertsConfig(normalizeWebhookAlertsConfig(nextPersisted.webhookAlerts)),
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to delete webhook endpoint',
+      });
+    }
+  });
+
+  app.post('/api/alerts/webhooks/endpoints/:id/test', requireAuth, async (req, res) => {
+    try {
+      const id = String(req.params.id || '').trim();
+      const result = await notificationService.sendTestWebhook(id);
+      res.status(result.ok ? 200 : 400).json({
+        ...result,
+        config: toPublicWebhookAlertsConfig(
+          normalizeWebhookAlertsConfig(persistedConfig?.webhookAlerts)
+        ),
+      });
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        message: err instanceof Error ? err.message : 'Failed to send test webhook',
+      });
+    }
+  });
+
+  // ---- Shared Push & Webhook Delivery History Routes ----
+
+  app.get('/api/alerts/notifications/history', requireAuth, (req, res) => {
+    try {
+      const rawLimit = Number(req.query.limit ?? NOTIFICATION_HISTORY_MAX_ENTRIES);
+      const limit = Number.isFinite(rawLimit)
+        ? Math.min(Math.max(Math.trunc(rawLimit), 1), NOTIFICATION_HISTORY_MAX_ENTRIES)
+        : NOTIFICATION_HISTORY_MAX_ENTRIES;
+      res.json({
+        entries: statsDb.getNotificationHistory(limit),
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to load notification history',
+      });
+    }
+  });
+
+  app.delete('/api/alerts/notifications/history', requireAuth, (_req, res) => {
+    try {
+      const deleted = statsDb.clearNotificationHistory();
+      res.json({ ok: true, deleted });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to clear notification history',
       });
     }
   });
@@ -5587,6 +6017,7 @@ async function bootstrap() {
     }
     engine.setLogPersistenceListener(null);
     emailAlertService.dispose();
+    notificationService.dispose();
     flushPendingLogs();
     engine.dispose();
     statsDb.close();

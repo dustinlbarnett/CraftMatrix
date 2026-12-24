@@ -3,6 +3,7 @@ import {
   Activity,
   AlertTriangle,
   Archive,
+  Bell,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -16,10 +17,12 @@ import {
   ScrollText,
   Trash2,
   Upload,
+  Webhook,
   X,
 } from 'lucide-react';
 import type {
   BridgeStatus,
+  ChannelTestResult,
   ConfigBackupPayload,
   EmailAlertConfig,
   EmailAlertHistoryEntry,
@@ -28,12 +31,20 @@ import type {
   LogRetentionMode,
   LogStorageConfig,
   LogStorageStats,
+  NotificationHistoryEntry,
   ProxyStatus,
+  PushAlertsConfig,
+  PushAlertsUpdatePayload,
   SqliteStorageStats,
+  WebhookAlertsConfig,
+  WebhookAlertsUpdatePayload,
+  WebhookEndpointUpsertPayload,
 } from '../types/velocity';
 import { parseConfigBackupFile } from '../utils/backupParser';
 import { formatVersionDisplay, isBetaVersion } from '../utils/appVersion';
 import { EmailAlertsSettingsCard } from './EmailAlertsSettingsCard';
+import { PushAlertsSettingsCard } from './PushAlertsSettingsCard';
+import { WebhookAlertsSettingsCard } from './WebhookAlertsSettingsCard';
 
 interface SettingsPanelProps {
   appVersion: string;
@@ -78,6 +89,43 @@ interface SettingsPanelProps {
   onSendTestEmailAlert: (payload?: EmailAlertUpdatePayload) => Promise<EmailTestResult>;
   onFetchEmailAlertHistory: (limit?: number) => Promise<{ entries: EmailAlertHistoryEntry[] }>;
   onClearEmailAlertHistory: () => Promise<{ ok: boolean; deleted: number }>;
+  onFetchPushAlertsConfig: () => Promise<{ config: PushAlertsConfig }>;
+  onUpdatePushAlertsConfig: (
+    payload: PushAlertsUpdatePayload
+  ) => Promise<{ ok: boolean; config: PushAlertsConfig }>;
+  onSubscribePushDevice: (payload: {
+    deviceName: string;
+    subscription: PushSubscriptionJSON;
+  }) => Promise<{ ok: boolean; deviceId: string; config: PushAlertsConfig }>;
+  onRenamePushDevice: (
+    deviceId: string,
+    deviceName: string
+  ) => Promise<{ ok: boolean; config: PushAlertsConfig }>;
+  onRemovePushDevice: (deviceId: string) => Promise<{ ok: boolean; config: PushAlertsConfig }>;
+  onSendTestPushDevice: (
+    deviceId: string
+  ) => Promise<ChannelTestResult & { config?: PushAlertsConfig }>;
+  onFetchWebhookAlertsConfig: () => Promise<{ config: WebhookAlertsConfig }>;
+  onUpdateWebhookAlertsConfig: (
+    payload: WebhookAlertsUpdatePayload
+  ) => Promise<{ ok: boolean; config: WebhookAlertsConfig }>;
+  onCreateWebhookEndpoint: (
+    payload: WebhookEndpointUpsertPayload
+  ) => Promise<{ ok: boolean; endpointId: string; config: WebhookAlertsConfig }>;
+  onUpdateWebhookEndpoint: (
+    endpointId: string,
+    payload: WebhookEndpointUpsertPayload
+  ) => Promise<{ ok: boolean; config: WebhookAlertsConfig }>;
+  onDeleteWebhookEndpoint: (
+    endpointId: string
+  ) => Promise<{ ok: boolean; config: WebhookAlertsConfig }>;
+  onSendTestWebhook: (
+    endpointId: string
+  ) => Promise<ChannelTestResult & { config?: WebhookAlertsConfig }>;
+  onFetchNotificationHistory: (
+    limit?: number
+  ) => Promise<{ entries: NotificationHistoryEntry[] }>;
+  onClearNotificationHistory: () => Promise<{ ok: boolean; deleted: number }>;
 }
 
 function formatBytes(bytes: number): string {
@@ -87,7 +135,7 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-type SettingsTileKey = 'health' | 'sqlite' | 'logs' | 'email' | 'backup' | 'about';
+type SettingsTileKey = 'health' | 'sqlite' | 'logs' | 'email' | 'push' | 'webhooks' | 'backup' | 'about';
 
 interface CollapsibleSettingsTileProps {
   id: string;
@@ -173,12 +221,28 @@ export function SettingsPanel({
   onSendTestEmailAlert,
   onFetchEmailAlertHistory,
   onClearEmailAlertHistory,
+  onFetchPushAlertsConfig,
+  onUpdatePushAlertsConfig,
+  onSubscribePushDevice,
+  onRenamePushDevice,
+  onRemovePushDevice,
+  onSendTestPushDevice,
+  onFetchWebhookAlertsConfig,
+  onUpdateWebhookAlertsConfig,
+  onCreateWebhookEndpoint,
+  onUpdateWebhookEndpoint,
+  onDeleteWebhookEndpoint,
+  onSendTestWebhook,
+  onFetchNotificationHistory,
+  onClearNotificationHistory,
 }: SettingsPanelProps) {
   const [openTiles, setOpenTiles] = useState<Record<SettingsTileKey, boolean>>({
     health: false,
     sqlite: false,
     logs: false,
     email: false,
+    push: false,
+    webhooks: false,
     backup: false,
     about: false,
   });
@@ -186,6 +250,8 @@ export function SettingsPanel({
     setOpenTiles((prev) => ({ ...prev, [key]: !prev[key] }));
   };
   const [emailAlertsEnabled, setEmailAlertsEnabled] = useState<boolean | null>(null);
+  const [pushStatus, setPushStatus] = useState<{ enabled: boolean; count: number } | null>(null);
+  const [webhookStatus, setWebhookStatus] = useState<{ enabled: boolean; count: number } | null>(null);
 
   const [probing, setProbing] = useState(false);
   const [togglingPause, setTogglingPause] = useState(false);
@@ -280,10 +346,24 @@ export function SettingsPanel({
         if (!cancelled) setEmailAlertsEnabled(res.config.enabled);
       })
       .catch(() => undefined);
+    onFetchPushAlertsConfig()
+      .then((res) => {
+        if (!cancelled) {
+          setPushStatus({ enabled: res.config.enabled, count: res.config.devices.length });
+        }
+      })
+      .catch(() => undefined);
+    onFetchWebhookAlertsConfig()
+      .then((res) => {
+        if (!cancelled) {
+          setWebhookStatus({ enabled: res.config.enabled, count: res.config.endpoints.length });
+        }
+      })
+      .catch(() => undefined);
     return () => {
       cancelled = true;
     };
-  }, [onFetchEmailAlertConfig]);
+  }, [onFetchEmailAlertConfig, onFetchPushAlertsConfig, onFetchWebhookAlertsConfig]);
 
   const handleProbeNow = async () => {
     setProbing(true);
@@ -1060,6 +1140,94 @@ export function SettingsPanel({
             onFetchHistory={onFetchEmailAlertHistory}
             onClearHistory={onClearEmailAlertHistory}
             onEnabledChange={setEmailAlertsEnabled}
+          />
+        </CollapsibleSettingsTile>
+
+        {/* Push Notifications (iPhone Home Screen PWA & Browser) */}
+        <CollapsibleSettingsTile
+          id="push"
+          title="Push Notifications (iPhone & Browser)"
+          description="Send instant Web Push alerts to your iPhone (installed Home Screen PWA) and desktop browsers."
+          icon={<Bell className="w-4 h-4" />}
+          open={openTiles.push}
+          onToggle={() => toggleTile('push')}
+          status={
+            pushStatus !== null ? (
+              <div className="inline-flex items-center gap-2 text-xs font-medium">
+                <span
+                  className={`w-2 h-2 shrink-0 ${
+                    pushStatus.enabled ? 'bg-emerald-500' : 'bg-slate-400 dark:bg-slate-600'
+                  }`}
+                />
+                <span
+                  className={
+                    pushStatus.enabled
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }
+                >
+                  {pushStatus.enabled
+                    ? `Enabled (${pushStatus.count})`
+                    : `Disabled (${pushStatus.count})`}
+                </span>
+              </div>
+            ) : undefined
+          }
+        >
+          <PushAlertsSettingsCard
+            onFetchConfig={onFetchPushAlertsConfig}
+            onUpdateConfig={onUpdatePushAlertsConfig}
+            onSubscribeDevice={onSubscribePushDevice}
+            onRenameDevice={onRenamePushDevice}
+            onRemoveDevice={onRemovePushDevice}
+            onSendTestDevice={onSendTestPushDevice}
+            onFetchHistory={onFetchNotificationHistory}
+            onClearHistory={onClearNotificationHistory}
+            onEnabledChange={(enabled, count) => setPushStatus({ enabled, count })}
+          />
+        </CollapsibleSettingsTile>
+
+        {/* Webhook Alerts (Discord & Generic JSON) */}
+        <CollapsibleSettingsTile
+          id="webhooks"
+          title="Webhook Alerts (Discord & JSON)"
+          description="Dispatch structured alerts to Discord channels or generic HTTPS JSON webhook endpoints."
+          icon={<Webhook className="w-4 h-4" />}
+          open={openTiles.webhooks}
+          onToggle={() => toggleTile('webhooks')}
+          status={
+            webhookStatus !== null ? (
+              <div className="inline-flex items-center gap-2 text-xs font-medium">
+                <span
+                  className={`w-2 h-2 shrink-0 ${
+                    webhookStatus.enabled ? 'bg-emerald-500' : 'bg-slate-400 dark:bg-slate-600'
+                  }`}
+                />
+                <span
+                  className={
+                    webhookStatus.enabled
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }
+                >
+                  {webhookStatus.enabled
+                    ? `Enabled (${webhookStatus.count})`
+                    : `Disabled (${webhookStatus.count})`}
+                </span>
+              </div>
+            ) : undefined
+          }
+        >
+          <WebhookAlertsSettingsCard
+            onFetchConfig={onFetchWebhookAlertsConfig}
+            onUpdateConfig={onUpdateWebhookAlertsConfig}
+            onCreateEndpoint={onCreateWebhookEndpoint}
+            onUpdateEndpoint={onUpdateWebhookEndpoint}
+            onDeleteEndpoint={onDeleteWebhookEndpoint}
+            onSendTestEndpoint={onSendTestWebhook}
+            onFetchHistory={onFetchNotificationHistory}
+            onClearHistory={onClearNotificationHistory}
+            onEnabledChange={(enabled, count) => setWebhookStatus({ enabled, count })}
           />
         </CollapsibleSettingsTile>
 

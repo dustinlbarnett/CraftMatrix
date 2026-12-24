@@ -608,3 +608,90 @@ export interface PluginSelfUpdateResult {
   restartRequired: boolean;
   message: string;
 }
+
+export type WebhookFormat = 'discord' | 'json';
+
+export type NotificationChannel = 'push' | 'webhook';
+
+export interface PushSubscriptionPublic {
+  id: string;
+  deviceName: string;
+  endpointHost: string;
+  userAgent: string;
+  createdAt: number;
+  lastSentAt: number | null;
+  lastError: string | null;
+}
+
+export interface PushAlertsConfig {
+  enabled: boolean;
+  hasVapidKeys: boolean;
+  vapidPublicKey: string;
+  vapidSubject: string;
+  sendRecovery: boolean;
+  categories: EmailAlertCategories;
+  devices: PushSubscriptionPublic[];
+}
+
+export interface PushAlertsUpdatePayload {
+  enabled?: boolean;
+  vapidSubject?: string;
+  sendRecovery?: boolean;
+  categories?: Partial<EmailAlertCategories>;
+}
+
+export interface WebhookEndpointPublic {
+  id: string;
+  name: string;
+  urlHost: string;
+  urlMasked: string;
+  format: WebhookFormat;
+  enabled: boolean;
+  hasSecret: boolean;
+  createdAt: number;
+  lastSentAt: number | null;
+  lastError: string | null;
+}
+
+export interface WebhookAlertsConfig {
+  enabled: boolean;
+  sendRecovery: boolean;
+  categories: EmailAlertCategories;
+  endpoints: WebhookEndpointPublic[];
+}
+
+export interface WebhookAlertsUpdatePayload {
+  enabled?: boolean;
+  sendRecovery?: boolean;
+  categories?: Partial<EmailAlertCategories>;
+}
+
+export interface WebhookEndpointUpsertPayload {
+  name: string;
+  url?: string;
+  format: WebhookFormat;
+  enabled: boolean;
+  secret?: string;
+  clearSecret?: boolean;
+}
+
+export interface NotificationHistoryEntry {
+  id: number;
+  timestamp: number;
+  channel: NotificationChannel;
+  category: EmailAlertCategory | 'test';
+  targetId: string;
+  targetName: string;
+  subject: string;
+  status: 'sent' | 'failed';
+  isRecovery: boolean;
+  errorMessage: string | null;
+}
+
+export interface ChannelTestResult {
+  ok: boolean;
+  message: string;
+  entry?: NotificationHistoryEntry;
+  removedExpired?: boolean;
+}
+
