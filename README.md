@@ -1,6 +1,6 @@
 # CraftMatrix
 
-> **Disclaimer:** This app is vibe coded and provided as-is. Review the code and test in a non-production environment before using it on production servers.
+> **Disclaimer:** This app is vibe coded and provided as-is. And when I say vibe coded, I'm serious. I used google aistudio and created an app using the built-in process. It is very vague on what gets getting created, so I have no idea how this even works. Review the code and test in a non-production environment before using it on production servers.
 
 Self-hosted control plane for managing **Velocity** proxies and **Paper/Spigot/Purpur/Folia** backend Minecraft servers, with live telemetry, console access, plugin deployment, config editing, and SMTP alerting.
 
