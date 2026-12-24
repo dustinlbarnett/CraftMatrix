@@ -640,7 +640,7 @@ public final class CraftMatrixNodeBridgePlugin extends JavaPlugin implements Lis
                     }
                     String targetName = target.getName();
                     String reason = params.has("reason") && params.get("reason").isJsonPrimitive()
-                        ? params.get("reason").getAsString().replaceAll("[\\r\\n\\0]", " ").trim()
+                        ? params.get("reason").getAsString().replaceAll("[\\r\\n\\x00]", " ").trim()
                         : "";
                     String kickMsg = reason.isEmpty() ? "Disconnected by server administrator" : reason;
 
@@ -661,7 +661,7 @@ public final class CraftMatrixNodeBridgePlugin extends JavaPlugin implements Lis
 
                 case "server.shutdown" -> {
                     String reason = params.has("reason") && !params.get("reason").getAsString().isBlank()
-                        ? params.get("reason").getAsString().replaceAll("[\\r\\n\\0]", " ").trim()
+                        ? params.get("reason").getAsString().replaceAll("[\\r\\n\\x00]", " ").trim()
                         : "Server shutting down via CraftMatrix";
                     sendRpcResult(id, true, "Initiating graceful server shutdown");
                     scheduler.schedule(() -> runOnServerThread(() -> {
@@ -674,7 +674,7 @@ public final class CraftMatrixNodeBridgePlugin extends JavaPlugin implements Lis
 
                 case "server.restart" -> {
                     String reason = params.has("reason") && !params.get("reason").getAsString().isBlank()
-                        ? params.get("reason").getAsString().replaceAll("[\\r\\n\\0]", " ").trim()
+                        ? params.get("reason").getAsString().replaceAll("[\\r\\n\\x00]", " ").trim()
                         : "Server restarting via CraftMatrix";
                     boolean hasSpigotRestart = false;
                     try {

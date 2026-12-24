@@ -1,7 +1,7 @@
 {
   "name": "craftmatrix",
   "private": true,
-  "version": "1.2",
+  "version": "1.2.1",
   "type": "module",
   "scripts": {
     "sync:version": "node scripts/sync-version.mjs",
